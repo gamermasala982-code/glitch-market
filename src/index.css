@@ -1,0 +1,63 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    font-family: "JetBrains Mono", monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.neo-dark {
+  border: 3px solid #ffffff;
+  box-shadow: 6px 6px 0px #ccff00;
+}
+.neo-light {
+  border: 3px solid #000000;
+  box-shadow: 6px 6px 0px #000000;
+}
+.neo-btn {
+  transition: transform 60ms linear, box-shadow 60ms linear;
+}
+.neo-btn:active:not(:disabled) {
+  transform: translate(4px, 4px);
+  box-shadow: 2px 2px 0px currentColor !important;
+}
+
+.crt-scanlines {
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0px,
+    rgba(0, 0, 0, 0) 2px,
+    rgba(0, 0, 0, 0.22) 3px,
+    rgba(0, 0, 0, 0.22) 4px
+  );
+  pointer-events: none;
+}
+
+.chromatic {
+  text-shadow: -3px 0 #ff2a4b, 3px 0 #00f0ff;
+}
+
+@keyframes glitch-shake {
+  0% { transform: translate(0, 0) skew(0deg); }
+  20% { transform: translate(-8px, 5px) skew(-2deg); }
+  40% { transform: translate(8px, -6px) skew(2deg); }
+  60% { transform: translate(-6px, -4px) skew(-1deg); }
+  80% { transform: translate(6px, 4px) skew(1deg); }
+  100% { transform: translate(0, 0) skew(0deg); }
+}
+.animate-shake {
+  animation: glitch-shake 300ms steps(2) infinite;
+}
+
+@keyframes marquee {
+  0% { transform: translateX(0%); }
+  100% { transform: translateX(-50%); }
+}
+.animate-marquee {
+  display: flex;
+  width: max-content;
+  animation: marquee 18s linear infinite;
+}
