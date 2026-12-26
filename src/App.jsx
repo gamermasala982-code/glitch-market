@@ -214,7 +214,7 @@ export default function App() {
     } else if (syncRef.current) {
       syncRef.current.sendNetWorth(netWorth);
     }
-  }, [Math.round(netWorth / 50), screen, mode]);
+  }, [year, screen, mode]);
 
   // Group Room Handlers (PeerJS)
   const initSync = () => {

@@ -1,5 +1,3 @@
-import { Peer } from "peerjs";
-
 export function generateGroupCode() {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   let code = "";
@@ -8,117 +6,177 @@ export function generateGroupCode() {
 }
 
 /**
- * Vercel-Ready Zero-Config Group Multiplayer using PeerJS (WebRTC).
- * Works across different devices/networks on Vercel with NO backend or API keys.
+ * Instant HTTPS/WebSocket Group Room Sync (Port 443).
+ * Works across any Wi-Fi, 5G, phone, or laptop on Vercel with zero API keys.
  */
 export class GroupSync {
   constructor(onEvent) {
     this.onEvent = onEvent;
-    this.peer = null;
-    this.conns = new Map(); // host tracks all guest connections
-    this.hostConn = null;   // guest tracks connection to host
-    this.isHost = false;
+    this.ws = null;
     this.roomCode = "";
-    this.myName = "ANON";
-    this.players = {};      // { id: { name, netWorth, isHost } }
+    this.topic = "";
+    this.myId = `p_${Math.random().toString(36).slice(2, 9)}`;
+    this.myName = "TRADER";
+    this.isHost = false;
+    this.players = {};
+    this.joinTimeout = null;
+    this.connected = false;
+  }
+
+  publish(payload) {
+    if (!this.topic) return;
+    fetch(`https://ntfy.sh/${this.topic}`, {
+      method: "POST",
+      body: JSON.stringify({ ...payload, sender: this.myId }),
+    }).catch(() => {});
+  }
+
+  connectSocket(code, onOpen, onError) {
+    this.roomCode = code.trim().toUpperCase();
+    this.topic = `glitch_stax_v2_${this.roomCode}`;
+    this.ws = new WebSocket(`wss://ntfy.sh/${this.topic}/ws`);
+
+    this.ws.onmessage = (event) => {
+      try {
+        const frame = JSON.parse(event.data);
+        if (frame.event === "open") {
+          onOpen?.();
+          return;
+        }
+        if (frame.event !== "message" || !frame.message) return;
+        const msg = JSON.parse(frame.message);
+        if (msg.sender === this.myId) return;
+        this.handleMessage(msg);
+      } catch {}
+    };
+
+    this.ws.onerror = () => onError?.("Network error. Check your internet.");
+  }
+
+  handleMessage(msg) {
+    if (this.isHost) {
+      if (msg.type === "JOIN") {
+        this.players[msg.sender] = {
+          id: msg.sender,
+          name: msg.name,
+          netWorth: 4000,
+          isHost: false,
+        };
+        const list = Object.values(this.players);
+        this.publish({ type: "PLAYERS", players: list });
+        this.onEvent({ type: "PLAYERS", players: list });
+      } else if (msg.type === "NET_WORTH") {
+        if (!this.players[msg.sender]) {
+          this.players[msg.sender] = { id: msg.sender, name: msg.name || "RIVAL", netWorth: msg.netWorth, isHost: false };
+        } else {
+          this.players[msg.sender].netWorth = msg.netWorth;
+        }
+        const list = Object.values(this.players);
+        this.publish({ type: "PLAYERS", players: list });
+        this.onEvent({ type: "PLAYERS", players: list });
+      }
+    } else {
+      if (msg.type === "PLAYERS") {
+        if (!this.connected) {
+          this.connected = true;
+          clearTimeout(this.joinTimeout);
+          this.onEvent({ type: "JOINED_OK", code: this.roomCode });
+        }
+        this.onEvent({ type: "PLAYERS", players: msg.players });
+      } else if (msg.type === "START") {
+        this.onEvent({ type: "START", seed: msg.seed });
+      }
+    }
   }
 
   createRoom(name, onReady, onError) {
     this.isHost = true;
     this.myName = name || "HOST_01";
-    this.roomCode = generateGroupCode();
-    const peerId = `glitch-stax-${this.roomCode}`;
+    const code = generateGroupCode();
 
-    this.peer = new Peer(peerId);
-    this.peer.on("open", (id) => {
-      this.players[id] = { id, name: this.myName, netWorth: 4000, isHost: true };
-      onReady(this.roomCode, Object.values(this.players));
-    });
+    const openTimeout = setTimeout(() => {
+      onError?.("Timed out creating room. Try again.");
+    }, 6000);
 
-    this.peer.on("connection", (conn) => {
-      conn.on("open", () => {
-        this.conns.set(conn.peer, conn);
-      });
-      conn.on("data", (msg) => {
-        if (msg.type === "JOIN") {
-          this.players[conn.peer] = { id: conn.peer, name: msg.name, netWorth: 4000, isHost: false };
-          this.broadcast({ type: "PLAYERS", players: Object.values(this.players) });
-          this.onEvent({ type: "PLAYERS", players: Object.values(this.players) });
-        } else if (msg.type === "NET_WORTH") {
-          if (this.players[conn.peer]) {
-            this.players[conn.peer].netWorth = msg.netWorth;
-            this.broadcast({ type: "PLAYERS", players: Object.values(this.players) });
-            this.onEvent({ type: "PLAYERS", players: Object.values(this.players) });
-          }
-        } else if (msg.type === "SABOTAGE") {
-          // Relay sabotage to target or all other players
-          this.broadcast(msg, conn.peer);
-          this.onEvent(msg);
-        }
-      });
-      conn.on("close", () => {
-        this.conns.delete(conn.peer);
-        delete this.players[conn.peer];
-        this.broadcast({ type: "PLAYERS", players: Object.values(this.players) });
-        this.onEvent({ type: "PLAYERS", players: Object.values(this.players) });
-      });
-    });
-
-    this.peer.on("error", (err) => onError?.(err.message || "Connection error"));
+    this.connectSocket(
+      code,
+      () => {
+        clearTimeout(openTimeout);
+        this.connected = true;
+        this.players[this.myId] = {
+          id: this.myId,
+          name: this.myName,
+          netWorth: 4000,
+          isHost: true,
+        };
+        onReady(this.roomCode, Object.values(this.players));
+      },
+      (err) => {
+        clearTimeout(openTimeout);
+        onError?.(err);
+      }
+    );
   }
 
   joinRoom(code, name, onConnected, onError) {
     this.isHost = false;
+    this.connected = false;
     this.myName = name || "TRADER";
-    this.roomCode = code.trim().toUpperCase();
-    const hostPeerId = `glitch-stax-${this.roomCode}`;
 
-    this.peer = new Peer();
-    this.peer.on("open", () => {
-      const conn = this.peer.connect(hostPeerId, { reliable: true });
-      this.hostConn = conn;
-      conn.on("open", () => {
-        conn.send({ type: "JOIN", name: this.myName });
-        onConnected(this.roomCode);
-      });
-      conn.on("data", (msg) => this.onEvent(msg));
-      conn.on("error", (err) => onError?.(err.message || "Failed to join room"));
-    });
+    // Strict 6-second timeout so guest NEVER gets stuck
+    this.joinTimeout = setTimeout(() => {
+      if (!this.connected) {
+        this.destroy();
+        onError?.("Room not found or Host is offline. Double-check the 4-letter code.");
+      }
+    }, 6000);
 
-    this.peer.on("error", (err) => onError?.(err.message || "Room not found"));
-  }
+    this.connectSocket(
+      code,
+      () => {
+        // Send JOIN immediately and retry once at 1.5s if needed
+        this.publish({ type: "JOIN", name: this.myName });
+        setTimeout(() => {
+          if (!this.connected) this.publish({ type: "JOIN", name: this.myName });
+        }, 1500);
+      },
+      (err) => {
+        clearTimeout(this.joinTimeout);
+        onError?.(err);
+      }
+    );
 
-  broadcast(msg, excludeId = null) {
-    this.conns.forEach((conn, id) => {
-      if (id !== excludeId && conn.open) conn.send(msg);
-    });
+    const origHandler = this.onEvent;
+    this.onEvent = (ev) => {
+      if (ev.type === "JOINED_OK") onConnected(ev.code);
+      origHandler(ev);
+    };
   }
 
   startMatch(seed) {
     if (!this.isHost) return;
-    this.broadcast({ type: "START", seed });
+    this.publish({ type: "START", seed });
+    setTimeout(() => this.publish({ type: "START", seed }), 400);
   }
 
   sendNetWorth(netWorth) {
-    if (this.isHost && this.peer?.id) {
-      if (this.players[this.peer.id]) this.players[this.peer.id].netWorth = netWorth;
+    if (this.isHost) {
+      if (this.players[this.myId]) this.players[this.myId].netWorth = netWorth;
       const list = Object.values(this.players);
-      this.broadcast({ type: "PLAYERS", players: list });
+      this.publish({ type: "PLAYERS", players: list });
       this.onEvent({ type: "PLAYERS", players: list });
-    } else if (this.hostConn?.open) {
-      this.hostConn.send({ type: "NET_WORTH", netWorth });
+    } else {
+      this.publish({ type: "NET_WORTH", name: this.myName, netWorth });
     }
   }
 
-  sendSabotage(attackId) {
-    const msg = { type: "SABOTAGE", attackId, from: this.myName };
-    if (this.isHost) this.broadcast(msg);
-    else if (this.hostConn?.open) this.hostConn.send(msg);
-  }
-
   destroy() {
-    this.conns.forEach((c) => c.close());
-    if (this.hostConn) this.hostConn.close();
-    if (this.peer) this.peer.destroy();
+    clearTimeout(this.joinTimeout);
+    if (this.ws) {
+      this.ws.onclose = null;
+      this.ws.onerror = null;
+      this.ws.close();
+      this.ws = null;
+    }
   }
 }
