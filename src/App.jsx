@@ -2,15 +2,26 @@ import React, { useEffect, useRef, useState, useCallback } from "react";
 import {
   Volume2, VolumeX, Sun, Moon, Play, Users, Landmark, Lock,
   TrendingUp, Cpu, Coins, Building2, Trophy, Award, PieChart,
-  Copy, Check, AlertTriangle, Sparkles
+  Copy, Check, AlertTriangle, Sparkles, Link2, Share2
 } from "lucide-react";
 import { audioEngine } from "./engine/audioEngine";
 import { GroupSync } from "./engine/groupSync";
 
 const INITIAL_CASH = 4000;
 const TOTAL_YEARS = 20;
-const SECONDS_PER_YEAR = 7; // 20 years = ~2m 20s full Stax run
+const SECONDS_PER_YEAR = 7;
 const YEARLY_PAYCHECK = 2000;
+
+function seededRand(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 const LIFE_EVENTS = [
   { title: "CYBER-DECK FRIED", desc: "Emergency hardware replacement required.", delta: -800 },
@@ -22,72 +33,72 @@ const LIFE_EVENTS = [
 ];
 
 const UNLOCK_SCHEDULE = [
-  { year: 1, id: "VAULT", name: "CYBER-VAULT", sub: "Safe Savings • 3% APY", icon: Landmark, color: "text-cyanx" },
-  { year: 3, id: "CD", name: "LOCK-BONDS (CD)", sub: "3-Yr Lock • 7% APY", icon: Lock, color: "text-acid" },
-  { year: 5, id: "INDEX", name: "MEGA-INDEX 500", sub: "Diversified ETF • ~11% Avg", icon: TrendingUp, color: "text-cyber" },
-  { year: 8, id: "STOCKS", name: "CORP STOCKS", sub: "NEURO / KRNOS / VOID", icon: Cpu, color: "text-alert" },
-  { year: 11, id: "CRYPTO", name: "DARK-GOLD", sub: "Volatile Hedge Asset", icon: Coins, color: "text-acid" },
-  { year: 14, id: "REAL_ESTATE", name: "REAL ESTATE", sub: "Neon Pods • ₵1,200/yr Rent", icon: Building2, color: "text-cyanx" },
+  { year: 1, id: "VAULT", name: "CYBER-VAULT", sub: "Safe Savings • 3% APY" },
+  { year: 3, id: "CD", name: "LOCK-BONDS (CD)", sub: "3-Yr Lock • 7% APY" },
+  { year: 5, id: "INDEX", name: "MEGA-INDEX 500", sub: "Diversified ETF • ~11% Avg" },
+  { year: 8, id: "STOCKS", name: "CORP STOCKS", sub: "NEURO / KRNOS / VOID" },
+  { year: 11, id: "CRYPTO", name: "DARK-GOLD", sub: "Volatile Hedge Asset" },
+  { year: 14, id: "REAL_ESTATE", name: "REAL ESTATE", sub: "Neon Pods • ₵1,200/yr Rent" },
 ];
 
 export default function App() {
   const [screen, setScreen] = useState("BOOT"); // BOOT | GROUP_LOBBY | PLAYING | RESULT
-  const [mode, setMode] = useState("SOLO"); // SOLO | GROUP
+  const [mode, setMode] = useState("SOLO");
   const [isDark, setIsDark] = useState(true);
   const [muted, setMuted] = useState(false);
-  const [sidePanel, setSidePanel] = useState("LEADERBOARD"); // LEADERBOARD | ACHIEVEMENTS | PORTFOLIO
+  const [sidePanel, setSidePanel] = useState("LEADERBOARD");
 
-  // Group Multiplayer (PeerJS - Vercel Ready)
-  const [playerName, setPlayerName] = useState("CYBER_STAX");
+  const [playerName, setPlayerName] = useState(() => `TRADER_${Math.floor(100 + Math.random() * 899)}`);
   const [roomCode, setRoomCode] = useState("");
   const [joinCode, setJoinCode] = useState("");
-  const [roomStatus, setRoomStatus] = useState("");
   const [isHost, setIsHost] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
   const [leaderboard, setLeaderboard] = useState([]);
 
-  // 20-Year Stax Timeline
   const [year, setYear] = useState(1);
   const [yearProgress, setYearProgress] = useState(0);
   const [banner, setBanner] = useState("YEAR 1 // CYBER-VAULT UNLOCKED. START GROWING YOUR STAX.");
   const [lifeEvent, setLifeEvent] = useState(null);
 
-  // Player Balances (Build Your Stax Multi-Asset Model)
   const [cash, setCash] = useState(INITIAL_CASH);
   const [vault, setVault] = useState(0);
-  const [cds, setCds] = useState([]); // [{ amount, unlockYear }]
+  const [cds, setCds] = useState([]);
   const [indexVal, setIndexVal] = useState(0);
   const [stockVal, setStockVal] = useState(0);
   const [cryptoVal, setCryptoVal] = useState(0);
-  const [properties, setProperties] = useState(0); // Each costs ₵8,000, pays ₵1,200/yr
+  const [properties, setProperties] = useState(0);
 
-  // Live Market Multipliers & Yearly Returns
   const [marketReturns, setMarketReturns] = useState({ INDEX: 0, STOCKS: 0, CRYPTO: 0 });
   const [achievements, setAchievements] = useState([]);
 
   const syncRef = useRef(null);
+  const randRef = useRef(seededRand(Date.now()));
+  const playerNameRef = useRef(playerName);
+  playerNameRef.current = playerName;
 
   const cdTotal = cds.reduce((s, c) => s + c.amount, 0);
   const realEstateVal = properties * 8000;
   const netWorth = cash + vault + cdTotal + indexVal + stockVal + cryptoVal + realEstateVal;
 
+  const inviteUrl = roomCode ? `${window.location.origin}/?room=${roomCode}` : "";
+
   const unlockAchievement = useCallback((badge) => {
     setAchievements((prev) => (prev.includes(badge) ? prev : [...prev, badge]));
   }, []);
 
-  // Check Achievements automatically
   useEffect(() => {
     if (screen !== "PLAYING") return;
     if (netWorth >= 10000) unlockAchievement("FIRST ₵10K STAX");
     if (netWorth >= 50000) unlockAchievement("CYBER WHALE (₵50K)");
     if (netWorth >= 100000) unlockAchievement("MEGACITY TYCOON (₵100K)");
     if (properties >= 1) unlockAchievement("NEON LANDLORD");
-    const activeBuckets = [vault, cdTotal, indexVal, stockVal, cryptoVal, realEstateVal].filter((v) => v > 0).length;
-    if (activeBuckets >= 4) unlockAchievement("MASTER DIVERSIFIER");
+    const active = [vault, cdTotal, indexVal, stockVal, cryptoVal, realEstateVal].filter((v) => v > 0).length;
+    if (active >= 4) unlockAchievement("MASTER DIVERSIFIER");
   }, [netWorth, properties, vault, cdTotal, indexVal, stockVal, cryptoVal, realEstateVal, screen, unlockAchievement]);
 
-  const startGame = useCallback((gameMode = "SOLO") => {
-    audioEngine.init();
+  const startGame = useCallback((gameMode = "SOLO", seed = Date.now()) => {
+    try { audioEngine.init(); } catch {}
+    randRef.current = seededRand(seed);
     setMode(gameMode);
     setYear(1);
     setYearProgress(0);
@@ -105,16 +116,56 @@ export default function App() {
 
     if (gameMode === "SOLO") {
       setLeaderboard([
-        { id: "YOU", name: playerName || "YOU", netWorth: INITIAL_CASH },
+        { id: "YOU", name: playerNameRef.current || "YOU", netWorth: INITIAL_CASH },
         { id: "BOT_1", name: "INDEX_BOT", netWorth: INITIAL_CASH },
         { id: "BOT_2", name: "YOLO_TRADER", netWorth: INITIAL_CASH },
         { id: "BOT_3", name: "VAULT_SAVER", netWorth: INITIAL_CASH },
       ]);
     }
     setScreen("PLAYING");
-  }, [playerName]);
+  }, []);
 
-  // 20-Year Core Loop
+  const initSync = useCallback(() => {
+    if (syncRef.current) syncRef.current.destroy();
+    syncRef.current = new GroupSync((ev) => {
+      if (ev.type === "PLAYERS") setLeaderboard(ev.players);
+      if (ev.type === "START") startGame("GROUP", ev.seed);
+    });
+  }, [startGame]);
+
+  const joinRoomByCode = useCallback((rawCode) => {
+    const clean = rawCode.trim().toUpperCase();
+    if (!clean) return;
+    initSync();
+    setIsHost(false);
+    setScreen("GROUP_LOBBY");
+    syncRef.current.joinRoom(clean, playerNameRef.current, (code, players) => {
+      setRoomCode(code);
+      setLeaderboard(players);
+    });
+  }, [initSync]);
+
+  // 1-CLICK AUTO-JOIN FROM INVITE URL (?room=XXXX)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const urlRoom = params.get("room");
+    if (urlRoom && urlRoom.trim().length >= 3) {
+      joinRoomByCode(urlRoom.slice(0, 6));
+    }
+    return () => syncRef.current?.destroy();
+  }, [joinRoomByCode]);
+
+  const handleCreateGroup = () => {
+    initSync();
+    setIsHost(true);
+    syncRef.current.createRoom(playerName, (code, players) => {
+      setRoomCode(code);
+      setLeaderboard(players);
+      window.history.replaceState({}, "", `/?room=${code}`);
+    });
+  };
+
+  // 20-Year Core Loop (Deterministic Seeded Returns for Fair Group Play)
   useEffect(() => {
     if (screen !== "PLAYING") return;
     let ticks = 0;
@@ -133,20 +184,18 @@ export default function App() {
             return TOTAL_YEARS;
           }
           const nextYear = prevYear + 1;
+          const r = randRef.current;
 
-          // 1. Generate Realistic Yearly Market Returns
-          const idxRet = 0.08 + (Math.random() - 0.35) * 0.24; // ~ -0.4% to +23%
-          const stkRet = (Math.random() - 0.42) * 0.65;       // Wild individual stocks
-          const cryRet = (Math.random() - 0.44) * 0.95;       // Extreme crypto swings
+          const idxRet = 0.08 + (r() - 0.35) * 0.24;
+          const stkRet = (r() - 0.42) * 0.65;
+          const cryRet = (r() - 0.44) * 0.95;
           setMarketReturns({ INDEX: idxRet * 100, STOCKS: stkRet * 100, CRYPTO: cryRet * 100 });
 
-          // 2. Compound All Invested Assets
           setVault((v) => v * 1.03);
           setIndexVal((v) => Math.max(0, v * (1 + idxRet)));
           setStockVal((v) => Math.max(0, v * (1 + stkRet)));
           setCryptoVal((v) => Math.max(0, v * (1 + cryRet)));
 
-          // 3. Mature CDs & Compound Locked CDs
           setCds((list) => {
             let maturedCash = 0;
             const remaining = [];
@@ -159,26 +208,23 @@ export default function App() {
             return remaining;
           });
 
-          // 4. Pay Yearly Paycheck + Real Estate Rent
           setProperties((pCount) => {
             const rent = pCount * 1200;
             setCash((c) => c + YEARLY_PAYCHECK + rent);
             return pCount;
           });
 
-          // 5. Check New Asset Unlock
           const unlocked = UNLOCK_SCHEDULE.find((u) => u.year === nextYear);
           if (unlocked) {
             audioEngine.playProfit();
             setBanner(`YEAR ${nextYear} UNLOCKED: ${unlocked.name} (${unlocked.sub})!`);
           } else {
             audioEngine.playClick();
-            setBanner(`YEAR ${nextYear} PAYDAY: +₵${YEARLY_PAYCHECK.toLocaleString()} ADDED TO POCKET CASH`);
+            setBanner(`YEAR ${nextYear} PAYDAY: +₵${YEARLY_PAYCHECK.toLocaleString()} ADDED`);
           }
 
-          // 6. Trigger Random Life Event every ~3 years
           if (nextYear % 3 === 0) {
-            const ev = LIFE_EVENTS[Math.floor(Math.random() * LIFE_EVENTS.length)];
+            const ev = LIFE_EVENTS[Math.floor(r() * LIFE_EVENTS.length)];
             setLifeEvent(ev);
             setCash((c) => Math.max(0, c + ev.delta));
             if (ev.delta < 0) audioEngine.playLoss();
@@ -186,7 +232,6 @@ export default function App() {
             setTimeout(() => setLifeEvent(null), 3500);
           }
 
-          // 7. Update Solo AI Benchmarks
           if (mode === "SOLO") {
             setLeaderboard((lb) =>
               lb.map((p) => {
@@ -206,9 +251,9 @@ export default function App() {
     return () => clearInterval(timer);
   }, [screen, mode]);
 
-  // Sync Net Worth to Leaderboard / Group
+  // Sync Net Worth once per Cyber-Year (Zero rate-limit issues)
   useEffect(() => {
-    if (screen !== "PLAYING") return;
+    if (screen !== "PLAYING" && screen !== "RESULT") return;
     if (mode === "SOLO") {
       setLeaderboard((lb) => lb.map((p) => (p.id === "YOU" ? { ...p, netWorth } : p)));
     } else if (syncRef.current) {
@@ -216,47 +261,6 @@ export default function App() {
     }
   }, [year, screen, mode]);
 
-  // Group Room Handlers (PeerJS)
-  const initSync = () => {
-    if (syncRef.current) syncRef.current.destroy();
-    syncRef.current = new GroupSync((ev) => {
-      if (ev.type === "PLAYERS") setLeaderboard(ev.players);
-      if (ev.type === "START") startGame("GROUP");
-    });
-  };
-
-  const handleCreateGroup = () => {
-    initSync();
-    setRoomStatus("GENERATING ROOM CODE...");
-    setIsHost(true);
-    syncRef.current.createRoom(
-      playerName,
-      (code, players) => {
-        setRoomCode(code);
-        setLeaderboard(players);
-        setRoomStatus("ROOM LIVE! SHARE CODE WITH FRIENDS.");
-      },
-      (err) => setRoomStatus(`ERROR: ${err}`)
-    );
-  };
-
-  const handleJoinGroup = () => {
-    if (!joinCode.trim()) return;
-    initSync();
-    setRoomStatus("CONNECTING TO HOST...");
-    setIsHost(false);
-    syncRef.current.joinRoom(
-      joinCode,
-      playerName,
-      (code) => {
-        setRoomCode(code);
-        setRoomStatus("CONNECTED! WAITING FOR HOST TO START...");
-      },
-      (err) => setRoomStatus(`ERROR: ${err}`)
-    );
-  };
-
-  // Asset Deposit / Withdraw Helpers
   const moveCash = (setter, delta) => {
     if (delta > 0) {
       const amt = Math.min(cash, delta);
@@ -303,20 +307,20 @@ export default function App() {
   // 1. BOOT SCREEN
   if (screen === "BOOT") {
     return (
-      <div className={`h-screen w-screen flex items-center justify-center p-6 relative ${pageBg}`}>
+      <div className={`min-h-screen w-screen flex items-center justify-center p-4 relative overflow-y-auto ${pageBg}`}>
         <div className="crt-scanlines fixed inset-0 z-50" />
-        <div className={`max-w-xl w-full p-8 text-center ${boxClass}`}>
+        <div className={`max-w-xl w-full p-6 sm:p-8 text-center ${boxClass}`}>
           <div className="flex justify-between items-center mb-6">
-            <span className="bg-acid text-black px-2 py-1 text-xs font-extrabold">20-YEAR CYBER WEALTH SIM</span>
+            <span className="bg-acid text-black px-2 py-1 text-[11px] font-extrabold">20-YEAR CYBER WEALTH SIM</span>
             <button onClick={() => setIsDark(!isDark)} className="neo-btn border-2 border-current px-2 py-1 text-xs font-bold flex items-center gap-1">
               {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />} [THEME]
             </button>
           </div>
 
-          <h1 className="font-display text-6xl font-extrabold tracking-tighter uppercase chromatic mb-2">
+          <h1 className="font-display text-5xl sm:text-6xl font-extrabold tracking-tighter uppercase chromatic mb-2">
             GLITCH_STAX
           </h1>
-          <p className="text-sm font-bold opacity-80 mb-6">
+          <p className="text-xs sm:text-sm font-bold opacity-80 mb-6">
             You've got <strong>20 Cyber-Years</strong> to grow your wealth.<br />
             Unlock Vaults, Bonds, Index Funds, Stocks, Dark-Gold & Real Estate.
           </p>
@@ -327,11 +331,11 @@ export default function App() {
               value={playerName}
               onChange={(e) => setPlayerName(e.target.value.toUpperCase())}
               maxLength={14}
-              className="w-full bg-black text-acid border-3 border-current px-3 py-2.5 font-mono font-extrabold text-lg uppercase"
+              className="w-full bg-black text-acid border-2 border-current px-3 py-2.5 font-mono font-extrabold text-lg uppercase"
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <button
               onClick={() => setScreen("GROUP_LOBBY")}
               className="neo-btn bg-cyanx text-black border-4 border-black py-4 font-display text-lg font-extrabold flex items-center justify-center gap-2"
@@ -340,7 +344,7 @@ export default function App() {
               <Users className="w-5 h-5" /> PLAY IN GROUP
             </button>
             <button
-              onClick={() => startGame("SOLO")}
+              onClick={() => startGame("SOLO", Date.now())}
               className="neo-btn bg-acid text-black border-4 border-black py-4 font-display text-lg font-extrabold flex items-center justify-center gap-2"
               style={{ boxShadow: "6px 6px 0px #000" }}
             >
@@ -352,67 +356,137 @@ export default function App() {
     );
   }
 
-  // 2. GROUP LOBBY
+  // 2. GROUP LOBBY (1-Click Join Link + Mobile Responsive)
   if (screen === "GROUP_LOBBY") {
     return (
-      <div className={`h-screen w-screen flex items-center justify-center p-6 ${pageBg}`}>
-        <div className={`max-w-lg w-full p-6 ${boxClass}`}>
-          <h2 className="font-display text-3xl font-extrabold mb-1">PLAY_IN_GROUP // LIVE</h2>
-          <p className="text-xs opacity-75 mb-5">Works directly on Vercel across any phone or laptop.</p>
+      <div className={`min-h-screen w-screen flex items-center justify-center p-4 overflow-y-auto ${pageBg}`}>
+        <div className={`max-w-lg w-full p-5 sm:p-6 ${boxClass}`}>
+          <div className="flex justify-between items-center mb-1">
+            <h2 className="font-display text-2xl sm:text-3xl font-extrabold">PLAY_IN_GROUP</h2>
+            {roomCode && (
+              <span className="bg-cyber text-black text-[10px] font-extrabold px-2 py-0.5 animate-pulse">
+                ● LIVE
+              </span>
+            )}
+          </div>
+          <p className="text-xs opacity-75 mb-5">Anyone in the world can join with the Room ID or 1-click link.</p>
 
           {!roomCode ? (
             <div className="space-y-4">
-              <button onClick={handleCreateGroup} className="neo-btn w-full bg-acid text-black border-3 border-black py-3 font-display text-lg font-extrabold" style={{ boxShadow: "5px 5px 0px #000" }}>
+              <button
+                onClick={handleCreateGroup}
+                className="neo-btn w-full bg-acid text-black border-4 border-black py-3.5 font-display text-lg font-extrabold"
+                style={{ boxShadow: "5px 5px 0px #000" }}
+              >
                 + CREATE GROUP ROOM
               </button>
-              <div className="text-center text-xs font-bold opacity-60">— OR JOIN EXISTING —</div>
-              <div className="flex gap-2">
+
+              <div className="text-center text-xs font-bold opacity-60">— OR JOIN WITH ROOM ID —</div>
+
+              <div className="flex flex-col sm:flex-row gap-2">
                 <input
                   value={joinCode}
                   onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                  placeholder="4-CHAR CODE"
-                  maxLength={4}
-                  className="flex-1 bg-black text-white border-2 border-white px-3 py-2 font-mono font-extrabold uppercase"
+                  placeholder="ENTER 4-CHAR ID (E.G. WBJB)"
+                  maxLength={6}
+                  className="w-full min-w-0 flex-1 bg-black text-white border-2 border-white px-3 py-2.5 font-mono font-extrabold uppercase"
                 />
-                <button onClick={handleJoinGroup} className="neo-btn bg-cyber text-black border-2 border-black px-5 font-extrabold">JOIN</button>
+                <button
+                  onClick={() => joinRoomByCode(joinCode)}
+                  className="neo-btn shrink-0 bg-cyber text-black border-2 border-black px-6 py-2.5 font-display font-extrabold"
+                >
+                  JOIN ROOM
+                </button>
               </div>
             </div>
           ) : (
             <div className="space-y-4">
-              <div className="p-4 border-3 border-acid bg-black text-center">
-                <div className="text-xs text-white/70">GROUP ROOM CODE:</div>
-                <div className="flex items-center justify-center gap-3 my-1">
-                  <span className="font-display text-5xl font-extrabold text-acid tracking-widest">{roomCode}</span>
-                  <button onClick={() => { navigator.clipboard.writeText(roomCode); setCopied(true); setTimeout(() => setCopied(false), 1500); }} className="bg-white/10 p-2 border border-white/30">
-                    {copied ? <Check className="w-5 h-5" /> : <Copy className="w-5 h-5" />}
+              {/* Room Code + 1-Click Share */}
+              <div className="p-4 border-2 border-acid bg-black text-center">
+                <div className="text-[11px] text-white/70">ROOM ID:</div>
+                <div className="font-display text-5xl font-extrabold text-acid tracking-widest my-1">
+                  {roomCode}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3">
+                  <button
+                    onClick={() => {
+                      navigator.clipboard.writeText(inviteUrl);
+                      setCopiedLink(true);
+                      setTimeout(() => setCopiedLink(false), 1800);
+                    }}
+                    className="neo-btn bg-acid text-black border-2 border-black py-2 px-3 text-xs font-extrabold flex items-center justify-center gap-1.5"
+                  >
+                    {copiedLink ? <Check className="w-4 h-4" /> : <Link2 className="w-4 h-4" />}
+                    {copiedLink ? "LINK COPIED!" : "COPY 1-CLICK LINK"}
                   </button>
+                  <a
+                    href={`https://wa.me/?text=${encodeURIComponent(`Join my GLITCH_STAX room (${roomCode}) in 1 click: ${inviteUrl}`)}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="neo-btn bg-cyber text-black border-2 border-black py-2 px-3 text-xs font-extrabold flex items-center justify-center gap-1.5"
+                  >
+                    <Share2 className="w-4 h-4" /> SHARE ON WHATSAPP
+                  </a>
                 </div>
               </div>
 
-              <div className="border-2 border-current p-3">
-                <div className="text-xs font-extrabold mb-2">PLAYERS ({leaderboard.length}):</div>
-                {leaderboard.map((p, i) => (
-                  <div key={p.id || i} className="flex justify-between text-xs font-bold">
-                    <span>&gt; {p.name} {p.isHost ? "(HOST)" : ""}</span>
-                    <span className="text-cyber">READY</span>
-                  </div>
-                ))}
+              {/* Editable Callsign for 1-Click Link Joiners */}
+              <div className="flex gap-2">
+                <input
+                  value={playerName}
+                  onChange={(e) => setPlayerName(e.target.value.toUpperCase())}
+                  maxLength={14}
+                  className="min-w-0 flex-1 bg-black text-acid border-2 border-current px-2.5 py-1.5 text-xs font-mono font-extrabold uppercase"
+                />
+                <button
+                  onClick={() => syncRef.current?.updateName(playerName)}
+                  className="shrink-0 border-2 border-current px-3 py-1.5 text-xs font-extrabold hover:bg-acid hover:text-black"
+                >
+                  SET NAME
+                </button>
               </div>
 
-              {isHost && (
-                <button
-                  onClick={() => { syncRef.current.startMatch(Date.now()); startGame("GROUP"); }}
-                  className="neo-btn w-full bg-cyber text-black border-3 border-black py-3 font-display text-xl font-extrabold"
-                  style={{ boxShadow: "5px 5px 0px #000" }}
-                >
-                  START 20-YEAR MATCH →
-                </button>
+              {/* Live Lobby Roster */}
+              <div className="border-2 border-current p-3">
+                <div className="text-xs font-extrabold mb-2">PLAYERS IN ROOM ({leaderboard.length}):</div>
+                <div className="space-y-1">
+                  {leaderboard.map((p, i) => (
+                    <div key={p.id || i} className="flex justify-between text-xs font-bold">
+                      <span>&gt; {p.name} {p.isHost ? "(HOST)" : ""}</span>
+                      <span className="text-cyber">CONNECTED</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <button
+                onClick={() => {
+                  const seed = Date.now();
+                  syncRef.current.startMatch(seed);
+                  startGame("GROUP", seed);
+                }}
+                className="neo-btn w-full bg-cyber text-black border-4 border-black py-3 font-display text-lg font-extrabold"
+                style={{ boxShadow: "5px 5px 0px #000" }}
+              >
+                {isHost ? "START 20-YEAR MATCH FOR ALL →" : "START MATCH NOW →"}
+              </button>
+              {!isHost && (
+                <div className="text-[11px] text-center opacity-75">
+                  Waiting for Host to press Start (or tap Start above to launch everyone).
+                </div>
               )}
             </div>
           )}
 
-          {roomStatus && <div className="mt-3 text-xs font-bold text-cyanx">{roomStatus}</div>}
-          <button onClick={() => { syncRef.current?.destroy(); setRoomCode(""); setScreen("BOOT"); }} className="mt-4 text-xs underline opacity-75 block">
+          <button
+            onClick={() => {
+              syncRef.current?.destroy();
+              setRoomCode("");
+              window.history.replaceState({}, "", "/");
+              setScreen("BOOT");
+            }}
+            className="mt-4 text-xs underline opacity-75 block"
+          >
             ← BACK TO MENU
           </button>
         </div>
@@ -420,17 +494,16 @@ export default function App() {
     );
   }
 
-  // 3. MAIN BUILD-YOUR-STAX CYBERPUNK WORKSPACE
+  // 3. MAIN BUILD-YOUR-STAX CYBERPUNK WORKSPACE (Responsive Mobile + Desktop)
   const unlockedAssets = UNLOCK_SCHEDULE.filter((u) => year >= u.year);
   const nextUnlock = UNLOCK_SCHEDULE.find((u) => u.year > year);
 
   return (
-    <div className={`h-screen w-screen flex overflow-hidden relative ${pageBg}`}>
+    <div className={`min-h-screen lg:h-screen w-screen flex flex-col lg:flex-row lg:overflow-hidden relative ${pageBg}`}>
       <div className="crt-scanlines fixed inset-0 z-50" />
 
-      {/* Random Life Event Toast */}
       {lifeEvent && (
-        <div className="fixed top-12 right-6 z-40 w-80 bg-black border-4 border-acid p-4 text-white" style={{ boxShadow: "8px 8px 0px #000" }}>
+        <div className="fixed top-12 right-4 z-40 w-72 sm:w-80 bg-black border-4 border-acid p-4 text-white" style={{ boxShadow: "8px 8px 0px #000" }}>
           <div className="flex items-center gap-2 font-display font-extrabold text-sm text-acid mb-1">
             {lifeEvent.delta < 0 ? <AlertTriangle className="w-4 h-4 text-alert" /> : <Sparkles className="w-4 h-4 text-cyber" />}
             {lifeEvent.title}
@@ -442,15 +515,15 @@ export default function App() {
         </div>
       )}
 
-      {/* LEFT SIDEBAR (Exact Build Your Stax Layout) */}
-      <aside className={`w-72 border-r-4 border-current flex flex-col p-4 gap-4 shrink-0 ${isDark ? "bg-surface" : "bg-white"}`}>
-        {/* Year X of 20 + 20-Segment Bar */}
+      {/* SIDEBAR / MOBILE TOP HUD */}
+      <aside className={`w-full lg:w-72 border-b-4 lg:border-b-0 lg:border-r-4 border-current flex flex-col p-3 sm:p-4 gap-3 shrink-0 ${isDark ? "bg-surface" : "bg-white"}`}>
         <div>
           <div className="flex justify-between items-center mb-1.5">
-            <span className="font-display text-xl font-extrabold">
+            <span className="font-display text-lg sm:text-xl font-extrabold">
               YEAR {year} <span className="text-xs opacity-60">OF {TOTAL_YEARS}</span>
             </span>
-            <div className="flex gap-1">
+            <div className="flex gap-1 items-center">
+              {roomCode && <span className="text-[10px] bg-cyanx text-black px-1.5 py-0.5 font-extrabold">#{roomCode}</span>}
               <button onClick={() => { setMuted(!muted); audioEngine.setMuted(!muted); }} className="border border-current p-1">
                 {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
               </button>
@@ -459,7 +532,10 @@ export default function App() {
               </button>
             </div>
           </div>
-          <div className="grid grid-cols-20 gap-0.5 h-3 bg-black border-2 border-current p-0.5">
+          <div
+            className="grid gap-0.5 h-3 bg-black border-2 border-current p-0.5"
+            style={{ gridTemplateColumns: "repeat(20, minmax(0, 1fr))" }}
+          >
             {Array.from({ length: TOTAL_YEARS }).map((_, idx) => (
               <div
                 key={idx}
@@ -472,48 +548,45 @@ export default function App() {
           </div>
         </div>
 
-        {/* Pocket Cash & Overall Net Worth */}
-        <div className="border-y-2 border-current py-3 space-y-2.5">
+        <div className="grid grid-cols-2 lg:grid-cols-1 gap-2 border-y-2 border-current py-2.5">
           <div>
             <div className="text-[10px] font-bold opacity-70">POCKET CASH</div>
-            <div className="font-display text-3xl font-extrabold text-acid">₵{Math.round(cash).toLocaleString()}</div>
+            <div className="font-display text-2xl sm:text-3xl font-extrabold text-acid">₵{Math.round(cash).toLocaleString()}</div>
           </div>
           <div>
             <div className="text-[10px] font-bold opacity-70">OVERALL NET WORTH</div>
-            <div className="font-display text-2xl font-extrabold text-cyber">₵{Math.round(netWorth).toLocaleString()}</div>
+            <div className="font-display text-xl sm:text-2xl font-extrabold text-cyber">₵{Math.round(netWorth).toLocaleString()}</div>
           </div>
         </div>
 
-        {/* Sidebar Navigation (Leaderboard / Achievements / Portfolio) */}
-        <div className="flex flex-col gap-1.5">
+        <div className="grid grid-cols-3 lg:grid-cols-1 gap-1.5">
           {[
-            { id: "LEADERBOARD", label: "LEADERBOARD", icon: Trophy },
-            { id: "ACHIEVEMENTS", label: `ACHIEVEMENTS (${achievements.length})`, icon: Award },
-            { id: "PORTFOLIO", label: "PORTFOLIO", icon: PieChart },
+            { id: "LEADERBOARD", label: "RANKS", icon: Trophy },
+            { id: "ACHIEVEMENTS", label: `BADGES (${achievements.length})`, icon: Award },
+            { id: "PORTFOLIO", label: "STAX", icon: PieChart },
           ].map((item) => {
             const Icon = item.icon;
             return (
               <button
                 key={item.id}
                 onClick={() => setSidePanel(item.id)}
-                className={`flex items-center justify-between px-2.5 py-2 border-2 text-xs font-display font-extrabold ${
+                className={`flex items-center justify-between px-2 py-1.5 border-2 text-[11px] font-display font-extrabold ${
                   sidePanel === item.id ? "bg-acid text-black border-black" : "border-current/40 hover:border-current"
                 }`}
               >
-                <span>▸ {item.label}</span>
-                <Icon className="w-4 h-4" />
+                <span className="truncate">▸ {item.label}</span>
+                <Icon className="w-3.5 h-3.5 shrink-0" />
               </button>
             );
           })}
         </div>
 
-        {/* Active Side Panel Content */}
-        <div className="flex-1 overflow-y-auto text-xs space-y-1.5 pt-1">
+        <div className="max-h-28 lg:max-h-none lg:flex-1 overflow-y-auto text-xs space-y-1 pt-1">
           {sidePanel === "LEADERBOARD" &&
             sortedLB.map((p, idx) => (
               <div
                 key={p.id || idx}
-                className={`flex justify-between px-2 py-1.5 border ${
+                className={`flex justify-between px-2 py-1 border ${
                   p.name === playerName || p.id === "YOU" ? "border-acid bg-acid/15 font-extrabold" : "border-current/25"
                 }`}
               >
@@ -524,22 +597,20 @@ export default function App() {
 
           {sidePanel === "ACHIEVEMENTS" && (
             achievements.length === 0 ? (
-              <div className="opacity-60 text-[11px]">Invest & grow your Stax to unlock badges.</div>
+              <div className="opacity-60 text-[11px]">Grow your Stax to unlock badges.</div>
             ) : (
               achievements.map((b) => (
-                <div key={b} className="bg-cyber/15 border border-cyber text-cyber px-2 py-1.5 font-bold">
-                  ★ {b}
-                </div>
+                <div key={b} className="bg-cyber/15 border border-cyber text-cyber px-2 py-1 font-bold">★ {b}</div>
               ))
             )
           )}
 
           {sidePanel === "PORTFOLIO" && (
-            <div className="space-y-1.5 text-[11px]">
+            <div className="space-y-1 text-[11px]">
               <div className="flex justify-between"><span>POCKET CASH</span><span>₵{Math.round(cash).toLocaleString()}</span></div>
               <div className="flex justify-between"><span>CYBER-VAULT</span><span>₵{Math.round(vault).toLocaleString()}</span></div>
-              <div className="flex justify-between"><span>LOCK-BONDS (CD)</span><span>₵{Math.round(cdTotal).toLocaleString()}</span></div>
-              <div className="flex justify-between"><span>MEGA-INDEX 500</span><span>₵{Math.round(indexVal).toLocaleString()}</span></div>
+              <div className="flex justify-between"><span>LOCK-BONDS</span><span>₵{Math.round(cdTotal).toLocaleString()}</span></div>
+              <div className="flex justify-between"><span>MEGA-INDEX</span><span>₵{Math.round(indexVal).toLocaleString()}</span></div>
               <div className="flex justify-between"><span>CORP STOCKS</span><span>₵{Math.round(stockVal).toLocaleString()}</span></div>
               <div className="flex justify-between"><span>DARK-GOLD</span><span>₵{Math.round(cryptoVal).toLocaleString()}</span></div>
               <div className="flex justify-between"><span>REAL ESTATE</span><span>₵{Math.round(realEstateVal).toLocaleString()}</span></div>
@@ -548,32 +619,28 @@ export default function App() {
         </div>
       </aside>
 
-      {/* RIGHT MAIN DESK (Progressive Asset Grid like Build Your Stax) */}
+      {/* MAIN ASSET DESK */}
       <main className="flex-1 flex flex-col min-w-0">
-        {/* Top News / Unlock Ticker */}
-        <div className="h-10 bg-acid text-black border-b-4 border-black px-4 flex items-center justify-between text-xs font-extrabold shrink-0">
+        <div className="min-h-10 bg-acid text-black border-b-4 border-black px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs font-extrabold shrink-0">
           <span className="truncate">&gt; {banner}</span>
           {nextUnlock && (
-            <span className="bg-black text-acid px-2 py-0.5 ml-3 shrink-0">
-              NEXT UNLOCK: {nextUnlock.name} (YR {nextUnlock.year})
+            <span className="bg-black text-acid px-2 py-0.5 shrink-0">
+              NEXT: {nextUnlock.name} (YR {nextUnlock.year})
             </span>
           )}
         </div>
 
-        {/* Dynamic Asset Cards Grid */}
-        <div className="flex-1 p-5 overflow-y-auto">
-          <div className={`grid gap-5 ${unlockedAssets.length === 1 ? "max-w-lg mx-auto mt-10 grid-cols-1" : "grid-cols-1 md:grid-cols-2 lg:grid-cols-3"}`}>
+        <div className="flex-1 p-4 sm:p-5 overflow-y-auto">
+          <div className={`grid gap-4 sm:gap-5 ${unlockedAssets.length === 1 ? "max-w-lg mx-auto mt-4 sm:mt-10 grid-cols-1" : "grid-cols-1 md:grid-cols-2 xl:grid-cols-3"}`}>
             {/* 1. CYBER-VAULT (Year 1) */}
-            <div className={`p-5 flex flex-col justify-between ${boxClass}`}>
+            <div className={`p-4 sm:p-5 flex flex-col justify-between ${boxClass}`}>
               <div>
                 <div className="flex justify-between items-center mb-1">
-                  <span className="font-display text-lg font-extrabold text-cyanx flex items-center gap-1.5">
-                    <Landmark className="w-5 h-5" /> CYBER-VAULT
-                  </span>
+                  <span className="font-display text-lg font-extrabold text-cyanx flex items-center gap-1.5"><Landmark className="w-5 h-5" /> CYBER-VAULT</span>
                   <span className="text-[10px] bg-cyanx text-black px-1.5 py-0.5 font-extrabold">+3% / YR</span>
                 </div>
-                <p className="text-[11px] opacity-70 mb-4">Safe savings account. Zero risk.</p>
-                <div className="border-y-2 border-current py-2.5 mb-4 flex justify-between items-baseline">
+                <p className="text-[11px] opacity-70 mb-3">Safe savings account. Zero risk.</p>
+                <div className="border-y-2 border-current py-2 mb-3 flex justify-between items-baseline">
                   <span className="text-xs opacity-70">BALANCE</span>
                   <span className="font-display text-2xl font-extrabold">₵{Math.round(vault).toLocaleString()}</span>
                 </div>
@@ -586,18 +653,16 @@ export default function App() {
               </div>
             </div>
 
-            {/* 2. LOCK-BONDS / CD (Year 3) */}
+            {/* 2. LOCK-BONDS (Year 3) */}
             {year >= 3 && (
-              <div className={`p-5 flex flex-col justify-between ${boxClass}`}>
+              <div className={`p-4 sm:p-5 flex flex-col justify-between ${boxClass}`}>
                 <div>
                   <div className="flex justify-between items-center mb-1">
-                    <span className="font-display text-lg font-extrabold text-acid flex items-center gap-1.5">
-                      <Lock className="w-5 h-5" /> LOCK-BONDS (CD)
-                    </span>
+                    <span className="font-display text-lg font-extrabold text-acid flex items-center gap-1.5"><Lock className="w-5 h-5" /> LOCK-BONDS</span>
                     <span className="text-[10px] bg-acid text-black px-1.5 py-0.5 font-extrabold">+7% / YR</span>
                   </div>
-                  <p className="text-[11px] opacity-70 mb-4">Locks cash for 3 years. Auto-pays on maturity.</p>
-                  <div className="border-y-2 border-current py-2.5 mb-4 flex justify-between items-baseline">
+                  <p className="text-[11px] opacity-70 mb-3">Locks cash for 3 years. Auto-pays on maturity.</p>
+                  <div className="border-y-2 border-current py-2 mb-3 flex justify-between items-baseline">
                     <span className="text-xs opacity-70">LOCKED ({cds.length})</span>
                     <span className="font-display text-2xl font-extrabold">₵{Math.round(cdTotal).toLocaleString()}</span>
                   </div>
@@ -611,18 +676,14 @@ export default function App() {
 
             {/* 3. MEGA-INDEX 500 (Year 5) */}
             {year >= 5 && (
-              <div className={`p-5 flex flex-col justify-between ${boxClass}`}>
+              <div className={`p-4 sm:p-5 flex flex-col justify-between ${boxClass}`}>
                 <div>
                   <div className="flex justify-between items-center mb-1">
-                    <span className="font-display text-lg font-extrabold text-cyber flex items-center gap-1.5">
-                      <TrendingUp className="w-5 h-5" /> MEGA-INDEX 500
-                    </span>
-                    <span className={`text-[10px] px-1.5 py-0.5 font-extrabold ${marketReturns.INDEX >= 0 ? "bg-cyber text-black" : "bg-alert text-white"}`}>
-                      {marketReturns.INDEX >= 0 ? "+" : ""}{marketReturns.INDEX.toFixed(1)}%
-                    </span>
+                    <span className="font-display text-lg font-extrabold text-cyber flex items-center gap-1.5"><TrendingUp className="w-5 h-5" /> MEGA-INDEX</span>
+                    <span className={`text-[10px] px-1.5 py-0.5 font-extrabold ${marketReturns.INDEX >= 0 ? "bg-cyber text-black" : "bg-alert text-white"}`}>{marketReturns.INDEX >= 0 ? "+" : ""}{marketReturns.INDEX.toFixed(1)}%</span>
                   </div>
-                  <p className="text-[11px] opacity-70 mb-4">Top 500 Megacorps. Strong long-term growth.</p>
-                  <div className="border-y-2 border-current py-2.5 mb-4 flex justify-between items-baseline">
+                  <p className="text-[11px] opacity-70 mb-3">Top 500 Megacorps. Strong long-term growth.</p>
+                  <div className="border-y-2 border-current py-2 mb-3 flex justify-between items-baseline">
                     <span className="text-xs opacity-70">VALUE</span>
                     <span className="font-display text-2xl font-extrabold">₵{Math.round(indexVal).toLocaleString()}</span>
                   </div>
@@ -638,18 +699,14 @@ export default function App() {
 
             {/* 4. CORP STOCKS (Year 8) */}
             {year >= 8 && (
-              <div className={`p-5 flex flex-col justify-between ${boxClass}`}>
+              <div className={`p-4 sm:p-5 flex flex-col justify-between ${boxClass}`}>
                 <div>
                   <div className="flex justify-between items-center mb-1">
-                    <span className="font-display text-lg font-extrabold text-alert flex items-center gap-1.5">
-                      <Cpu className="w-5 h-5" /> CORP STOCKS
-                    </span>
-                    <span className={`text-[10px] px-1.5 py-0.5 font-extrabold ${marketReturns.STOCKS >= 0 ? "bg-cyber text-black" : "bg-alert text-white"}`}>
-                      {marketReturns.STOCKS >= 0 ? "+" : ""}{marketReturns.STOCKS.toFixed(1)}%
-                    </span>
+                    <span className="font-display text-lg font-extrabold text-alert flex items-center gap-1.5"><Cpu className="w-5 h-5" /> CORP STOCKS</span>
+                    <span className={`text-[10px] px-1.5 py-0.5 font-extrabold ${marketReturns.STOCKS >= 0 ? "bg-cyber text-black" : "bg-alert text-white"}`}>{marketReturns.STOCKS >= 0 ? "+" : ""}{marketReturns.STOCKS.toFixed(1)}%</span>
                   </div>
-                  <p className="text-[11px] opacity-70 mb-4">High-risk NEURO, KRNOS & VOID shares.</p>
-                  <div className="border-y-2 border-current py-2.5 mb-4 flex justify-between items-baseline">
+                  <p className="text-[11px] opacity-70 mb-3">High-risk NEURO, KRNOS & VOID shares.</p>
+                  <div className="border-y-2 border-current py-2 mb-3 flex justify-between items-baseline">
                     <span className="text-xs opacity-70">VALUE</span>
                     <span className="font-display text-2xl font-extrabold">₵{Math.round(stockVal).toLocaleString()}</span>
                   </div>
@@ -663,20 +720,16 @@ export default function App() {
               </div>
             )}
 
-            {/* 5. DARK-GOLD / CRYPTO (Year 11) */}
+            {/* 5. DARK-GOLD (Year 11) */}
             {year >= 11 && (
-              <div className={`p-5 flex flex-col justify-between ${boxClass}`}>
+              <div className={`p-4 sm:p-5 flex flex-col justify-between ${boxClass}`}>
                 <div>
                   <div className="flex justify-between items-center mb-1">
-                    <span className="font-display text-lg font-extrabold text-acid flex items-center gap-1.5">
-                      <Coins className="w-5 h-5" /> DARK-GOLD
-                    </span>
-                    <span className={`text-[10px] px-1.5 py-0.5 font-extrabold ${marketReturns.CRYPTO >= 0 ? "bg-cyber text-black" : "bg-alert text-white"}`}>
-                      {marketReturns.CRYPTO >= 0 ? "+" : ""}{marketReturns.CRYPTO.toFixed(1)}%
-                    </span>
+                    <span className="font-display text-lg font-extrabold text-acid flex items-center gap-1.5"><Coins className="w-5 h-5" /> DARK-GOLD</span>
+                    <span className={`text-[10px] px-1.5 py-0.5 font-extrabold ${marketReturns.CRYPTO >= 0 ? "bg-cyber text-black" : "bg-alert text-white"}`}>{marketReturns.CRYPTO >= 0 ? "+" : ""}{marketReturns.CRYPTO.toFixed(1)}%</span>
                   </div>
-                  <p className="text-[11px] opacity-70 mb-4">Extreme swings. Moonshots or crashes.</p>
-                  <div className="border-y-2 border-current py-2.5 mb-4 flex justify-between items-baseline">
+                  <p className="text-[11px] opacity-70 mb-3">Extreme swings. Moonshots or crashes.</p>
+                  <div className="border-y-2 border-current py-2 mb-3 flex justify-between items-baseline">
                     <span className="text-xs opacity-70">VALUE</span>
                     <span className="font-display text-2xl font-extrabold">₵{Math.round(cryptoVal).toLocaleString()}</span>
                   </div>
@@ -692,16 +745,14 @@ export default function App() {
 
             {/* 6. REAL ESTATE (Year 14) */}
             {year >= 14 && (
-              <div className={`p-5 flex flex-col justify-between ${boxClass}`}>
+              <div className={`p-4 sm:p-5 flex flex-col justify-between ${boxClass}`}>
                 <div>
                   <div className="flex justify-between items-center mb-1">
-                    <span className="font-display text-lg font-extrabold text-cyanx flex items-center gap-1.5">
-                      <Building2 className="w-5 h-5" /> REAL ESTATE
-                    </span>
+                    <span className="font-display text-lg font-extrabold text-cyanx flex items-center gap-1.5"><Building2 className="w-5 h-5" /> REAL ESTATE</span>
                     <span className="text-[10px] bg-cyanx text-black px-1.5 py-0.5 font-extrabold">OWNED: {properties}</span>
                   </div>
-                  <p className="text-[11px] opacity-70 mb-4">₵8,000 per Neon Pod. Pays +₵1,200/yr rent.</p>
-                  <div className="border-y-2 border-current py-2.5 mb-4 flex justify-between items-baseline">
+                  <p className="text-[11px] opacity-70 mb-3">₵8,000 per Neon Pod. Pays +₵1,200/yr rent.</p>
+                  <div className="border-y-2 border-current py-2 mb-3 flex justify-between items-baseline">
                     <span className="text-xs opacity-70">EQUITY</span>
                     <span className="font-display text-2xl font-extrabold">₵{realEstateVal.toLocaleString()}</span>
                   </div>
@@ -716,16 +767,15 @@ export default function App() {
         </div>
       </main>
 
-      {/* 4. FINAL 20-YEAR RESULTS MODAL */}
+      {/* FINAL RESULTS */}
       {screen === "RESULT" && (
         <div className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4">
           <div className={`max-w-lg w-full p-6 text-center ${boxClass}`}>
-            <div className="inline-block bg-acid text-black border-4 border-black px-6 py-2 font-display text-3xl font-extrabold mb-4 -rotate-1">
+            <div className="inline-block bg-acid text-black border-4 border-black px-6 py-2 font-display text-2xl sm:text-3xl font-extrabold mb-4 -rotate-1">
               20 YEARS COMPLETE!
             </div>
             <div className="text-xs opacity-75">FINAL NET WORTH</div>
             <div className="font-display text-5xl font-extrabold text-cyber mb-4">₵{Math.round(netWorth).toLocaleString()}</div>
-
             <div className="border-2 border-current p-3 mb-5 text-left text-xs space-y-1.5">
               <div className="font-display font-extrabold text-sm mb-1">FINAL STANDINGS:</div>
               {sortedLB.map((p, i) => (
@@ -735,10 +785,13 @@ export default function App() {
                 </div>
               ))}
             </div>
-
             <button
-              onClick={() => setScreen("BOOT")}
-              className="neo-btn w-full bg-acid text-black border-3 border-black py-3 font-display text-xl font-extrabold"
+              onClick={() => {
+                window.history.replaceState({}, "", "/");
+                setRoomCode("");
+                setScreen("BOOT");
+              }}
+              className="neo-btn w-full bg-acid text-black border-4 border-black py-3 font-display text-xl font-extrabold"
               style={{ boxShadow: "5px 5px 0px #000" }}
             >
               [ PLAY AGAIN ]
