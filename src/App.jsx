@@ -7,7 +7,7 @@ import {
 import { audioEngine } from "./engine/audioEngine";
 import { GroupSync } from "./engine/groupSync";
 
-const VERSION = "v4.0";
+const VERSION = "v5.0";
 const INITIAL_CASH = 4000;
 const TOTAL_YEARS = 20;
 const SECONDS_PER_YEAR = 7;
@@ -483,17 +483,23 @@ export default function App() {
                 </div>
               </div>
 
-              <button
-                onClick={() => {
-                  const seed = Date.now();
-                  syncRef.current.startMatch(seed);
-                  startGame("GROUP", seed);
-                }}
-                className="neo-btn w-full bg-cyber text-black border-4 border-black py-3 font-display text-lg font-extrabold"
-                style={{ boxShadow: "5px 5px 0px #000" }}
-              >
-                {isHost ? "START 20-YEAR MATCH FOR ALL →" : "START MATCH FOR ALL →"}
-              </button>
+              {isHost ? (
+                <button
+                  onClick={() => {
+                    const seed = Date.now();
+                    syncRef.current.startMatch(seed);
+                    startGame("GROUP", seed);
+                  }}
+                  className="neo-btn w-full bg-cyber text-black border-4 border-black py-3 font-display text-lg font-extrabold"
+                  style={{ boxShadow: "5px 5px 0px #000" }}
+                >
+                  START 20-YEAR MATCH FOR ALL →
+                </button>
+              ) : (
+                <div className="w-full bg-black text-acid border-2 border-acid py-3 px-4 text-center font-display text-sm font-extrabold animate-pulse">
+                  IN LOBBY — WAITING FOR HOST TO START...
+                </div>
+              )}
             </div>
           )}
 

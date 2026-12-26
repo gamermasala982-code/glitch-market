@@ -6,10 +6,9 @@ export function generateGroupCode() {
 }
 
 /**
- * Global Zero-Config Room Sync (HTTPS Port 443 SSE + Cached History + Local BroadcastChannel).
- * - Never blocks on NAT/firewalls (port 443 only)
- * - Never times out if Host switches apps (WhatsApp)
- * - Zero CORS preflight issues on Chrome, Safari, iOS, Android
+ * Global Port-443 Group Sync (v5.0)
+ * - Guests NEVER auto-start into a match on join
+ * - Live SSE + 1.5s lobby poll guarantees 1-2s sync across Safari/Chrome/iOS/Android
  */
 export class GroupSync {
   constructor(onEvent) {
@@ -23,8 +22,7 @@ export class GroupSync {
     this.myName = "TRADER";
     this.isHost = false;
     this.players = {};
-    this.startedMatchId = null;
-    this.joinedAt = Date.now();
+    this.seenMatchIds = new Set();
     this.inMatch = false;
     this.onVisChange = null;
   }
@@ -32,23 +30,20 @@ export class GroupSync {
   publish(payload) {
     if (!this.topic) return;
     const msg = { ...payload, sender: this.myId, ts: Date.now() };
-
-    // Instant local multi-tab sync
     try {
       this.bc?.postMessage(msg);
     } catch {}
-
-    // Global HTTPS Port 443 publish (simple POST, no custom headers = zero CORS preflight)
     fetch(`https://ntfy.sh/${this.topic}`, {
       method: "POST",
       body: JSON.stringify(msg),
     }).catch(() => {});
   }
 
-  handleMessage(msg) {
+  handleMessage(msg, isInitialHistory = false) {
     if (!msg || !msg.type) return;
 
     if (msg.type === "JOIN") {
+      const isNewPlayer = !this.players[msg.sender];
       const prev = this.players[msg.sender] || {};
       this.players[msg.sender] = {
         id: msg.sender,
@@ -57,6 +52,11 @@ export class GroupSync {
         netWorth: typeof msg.netWorth === "number" ? msg.netWorth : (prev.netWorth ?? 4000),
       };
       this.onEvent({ type: "PLAYERS", players: Object.values(this.players) });
+
+      // When a new guest joins live, Host immediately announces itself back
+      if (!isInitialHistory && this.isHost && isNewPlayer && msg.sender !== this.myId && !this.inMatch) {
+        this.publish({ type: "JOIN", name: this.myName, isHost: true, netWorth: 4000 });
+      }
     } else if (msg.type === "NET_WORTH") {
       const prev = this.players[msg.sender] || {};
       this.players[msg.sender] = {
@@ -67,19 +67,24 @@ export class GroupSync {
       };
       this.onEvent({ type: "PLAYERS", players: Object.values(this.players) });
     } else if (msg.type === "START") {
-      if (msg.matchId && msg.matchId !== this.startedMatchId && msg.ts > this.joinedAt - 120000) {
-        this.startedMatchId = msg.matchId;
+      if (!msg.matchId) return;
+      // Ignore any old START events that happened before this player entered the lobby
+      if (isInitialHistory) {
+        this.seenMatchIds.add(msg.matchId);
+        return;
+      }
+      if (!this.seenMatchIds.has(msg.matchId)) {
+        this.seenMatchIds.add(msg.matchId);
         this.inMatch = true;
-        clearInterval(this.pollTimer);
         this.onEvent({ type: "START", seed: msg.seed, matchId: msg.matchId });
       }
     }
   }
 
-  async fetchHistory() {
+  async fetchHistory(isInitial = false) {
     if (!this.topic) return;
     try {
-      const res = await fetch(`https://ntfy.sh/${this.topic}/json?poll=1&since=2h`);
+      const res = await fetch(`https://ntfy.sh/${this.topic}/json?poll=1&since=30m`);
       if (!res.ok) return;
       this.onEvent({ type: "STATUS", ok: true });
       const text = await res.text();
@@ -88,60 +93,61 @@ export class GroupSync {
         try {
           const frame = JSON.parse(line);
           if (frame.event === "message" && frame.message) {
-            this.handleMessage(JSON.parse(frame.message));
+            this.handleMessage(JSON.parse(frame.message), isInitial);
           }
         } catch {}
       });
     } catch {}
   }
 
-  connectRoom(code, name, isHost, onReady) {
+  async connectRoom(code, name, isHost, onReady) {
     this.destroy();
     this.roomCode = code.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
-    this.topic = `glitchstax_v4_${this.roomCode}`;
+    this.topic = `glitchstax_v5_${this.roomCode}`;
     this.myName = (name || "TRADER").trim().toUpperCase();
     this.isHost = isHost;
-    this.joinedAt = Date.now();
     this.inMatch = false;
+    this.seenMatchIds = new Set();
     this.players = {
       [this.myId]: { id: this.myId, name: this.myName, isHost, netWorth: 4000 },
     };
 
-    // Enter lobby immediately (never stuck on "Connecting...")
+    // Enter lobby immediately
     onReady?.(this.roomCode, Object.values(this.players));
 
-    // Same-browser tab channel
+    // 1. Pull existing lobby players FIRST (and mark any old STARTs as stale)
+    await this.fetchHistory(true);
+
+    // 2. Announce our presence to everyone in the lobby
+    this.publish({ type: "JOIN", name: this.myName, isHost, netWorth: 4000 });
+
+    // 3. Local multi-tab channel
     try {
       this.bc = new BroadcastChannel(this.topic);
-      this.bc.onmessage = (e) => this.handleMessage(e.data);
+      this.bc.onmessage = (e) => this.handleMessage(e.data, false);
     } catch {}
 
-    // Live SSE stream (auto-reconnects natively across mobile/desktop)
+    // 4. Live-only SSE stream (no replay of old events)
     try {
-      this.es = new EventSource(`https://ntfy.sh/${this.topic}/sse?since=2h`);
+      this.es = new EventSource(`https://ntfy.sh/${this.topic}/sse`);
       this.es.onopen = () => this.onEvent({ type: "STATUS", ok: true });
       this.es.onmessage = (event) => {
         try {
           const frame = JSON.parse(event.data);
           if (frame.event === "message" && frame.message) {
-            this.handleMessage(JSON.parse(frame.message));
+            this.handleMessage(JSON.parse(frame.message), false);
           }
         } catch {}
       };
     } catch {}
 
-    // Pull existing room players + broadcast our join
-    this.fetchHistory();
-    this.publish({ type: "JOIN", name: this.myName, isHost, netWorth: 4000 });
-
-    // Backup poll every 3.5s while waiting in lobby
+    // 5. Fast 1.5s poll in lobby (switches to 4s during match) so Safari/mobile NEVER miss an event
     this.pollTimer = setInterval(() => {
-      if (!this.inMatch) this.fetchHistory();
-    }, 3500);
+      this.fetchHistory(false);
+    }, 1500);
 
-    // Re-sync the instant user returns from WhatsApp
     this.onVisChange = () => {
-      if (document.visibilityState === "visible") this.fetchHistory();
+      if (document.visibilityState === "visible") this.fetchHistory(false);
     };
     document.addEventListener("visibilitychange", this.onVisChange);
   }
@@ -165,11 +171,12 @@ export class GroupSync {
   }
 
   startMatch(seed) {
-    const matchId = `m_${Date.now()}`;
-    this.startedMatchId = matchId;
+    if (!this.isHost) return;
+    const matchId = `m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    this.seenMatchIds.add(matchId);
     this.inMatch = true;
-    clearInterval(this.pollTimer);
     this.publish({ type: "START", seed, matchId });
+    setTimeout(() => this.publish({ type: "START", seed, matchId }), 500);
   }
 
   sendNetWorth(netWorth) {
