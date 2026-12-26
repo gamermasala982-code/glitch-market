@@ -2,15 +2,14 @@ import React, { useEffect, useRef, useState, useCallback } from "react";
 import {
   Volume2, VolumeX, Sun, Moon, Play, Users, Landmark, Lock,
   TrendingUp, Cpu, Coins, Building2, Trophy, Award, PieChart,
-  Check, AlertTriangle, Sparkles, Link2, Share2
+  Check, AlertTriangle, Sparkles, Link2, Share2, Zap
 } from "lucide-react";
 import { audioEngine } from "./engine/audioEngine";
 import { GroupSync } from "./engine/groupSync";
 
-const VERSION = "v5.0";
+const VERSION = "v6.0";
 const INITIAL_CASH = 4000;
 const TOTAL_YEARS = 20;
-const SECONDS_PER_YEAR = 7;
 const YEARLY_PAYCHECK = 2000;
 
 function seededRand(seed) {
@@ -25,9 +24,7 @@ function seededRand(seed) {
 }
 
 function safeAudio(fn) {
-  try {
-    fn();
-  } catch {}
+  try { fn(); } catch {}
 }
 
 const LIFE_EVENTS = [
@@ -51,6 +48,7 @@ const UNLOCK_SCHEDULE = [
 export default function App() {
   const [screen, setScreen] = useState("BOOT"); // BOOT | GROUP_LOBBY | PLAYING | RESULT
   const [mode, setMode] = useState("SOLO");
+  const [secPerYear, setSecPerYear] = useState(4); // Fast 4s/yr default (80s total)
   const [isDark, setIsDark] = useState(true);
   const [muted, setMuted] = useState(false);
   const [sidePanel, setSidePanel] = useState("LEADERBOARD");
@@ -59,7 +57,7 @@ export default function App() {
   const [roomCode, setRoomCode] = useState("");
   const [joinCode, setJoinCode] = useState("");
   const [isHost, setIsHost] = useState(false);
-  const [syncLive, setSyncLive] = useState(false);
+  const [liveCount, setLiveCount] = useState(0);
   const [copiedLink, setCopiedLink] = useState(false);
   const [nameSaved, setNameSaved] = useState(false);
   const [leaderboard, setLeaderboard] = useState([]);
@@ -108,11 +106,12 @@ export default function App() {
     if (active >= 4) unlockAchievement("MASTER DIVERSIFIER");
   }, [netWorth, properties, vault, cdTotal, indexVal, stockVal, cryptoVal, realEstateVal, screen, unlockAchievement]);
 
-  const startGame = useCallback((gameMode = "SOLO", seed = Date.now()) => {
+  const startGame = useCallback((gameMode = "SOLO", seed = Date.now(), speed = 4) => {
     safeAudio(() => audioEngine.init());
     randRef.current = seededRand(seed);
     processedYearRef.current = 1;
     setMode(gameMode);
+    setSecPerYear(speed);
     setYear(1);
     setYearProgress(0);
     setCash(INITIAL_CASH);
@@ -139,12 +138,12 @@ export default function App() {
   }, []);
 
   const initSync = useCallback(() => {
-    if (syncRef.current) syncRef.current.destroy();
-    setSyncLive(false);
+    if (syncRef.current) syncRef.current.destroy(true);
+    setLiveCount(0);
     syncRef.current = new GroupSync((ev) => {
-      if (ev.type === "STATUS") setSyncLive(Boolean(ev.ok));
+      if (ev.type === "STATUS") setLiveCount(ev.count);
       if (ev.type === "PLAYERS") setLeaderboard(ev.players);
-      if (ev.type === "START") startGame("GROUP", ev.seed);
+      if (ev.type === "START") startGame("GROUP", ev.seed, ev.secPerYear || 4);
     });
   }, [startGame]);
 
@@ -168,7 +167,7 @@ export default function App() {
     if (urlRoom && urlRoom.trim().length >= 3) {
       joinRoomByCode(urlRoom.slice(0, 6));
     }
-    return () => syncRef.current?.destroy();
+    return () => syncRef.current?.destroy(true);
   }, [joinRoomByCode]);
 
   const handleCreateGroup = () => {
@@ -181,11 +180,11 @@ export default function App() {
     });
   };
 
-  // 1. Clean 100ms Year Progress Ticker (only advances `year`)
+  // 1. Fast 100ms Year Progress Ticker
   useEffect(() => {
     if (screen !== "PLAYING") return;
     let ticks = 0;
-    const ticksPerYear = SECONDS_PER_YEAR * 10;
+    const ticksPerYear = secPerYear * 10;
 
     const timer = setInterval(() => {
       ticks += 1;
@@ -197,9 +196,9 @@ export default function App() {
     }, 100);
 
     return () => clearInterval(timer);
-  }, [screen]);
+  }, [screen, secPerYear]);
 
-  // 2. Clean Yearly Compounding & Events Effect (runs strictly once per year)
+  // 2. Yearly Compounding & Events
   useEffect(() => {
     if (screen !== "PLAYING") return;
     if (year <= processedYearRef.current) return;
@@ -240,7 +239,7 @@ export default function App() {
       setLifeEvent(ev);
       cashDelta += ev.delta;
       safeAudio(() => (ev.delta < 0 ? audioEngine.playLoss() : audioEngine.playProfit()));
-      setTimeout(() => setLifeEvent(null), 3500);
+      setTimeout(() => setLifeEvent(null), 2600);
     }
 
     setCash((c) => Math.max(0, c + cashDelta));
@@ -266,7 +265,7 @@ export default function App() {
     }
   }, [year, screen, mode, properties]);
 
-  // 3. Sync Net Worth to Leaderboard / Group after each year settles
+  // 3. Real-Time Leaderboard Sync
   useEffect(() => {
     if (screen !== "PLAYING" && screen !== "RESULT") return;
     if (mode === "SOLO") {
@@ -278,7 +277,7 @@ export default function App() {
     if (mode !== "GROUP" || (screen !== "PLAYING" && screen !== "RESULT")) return;
     const t = setTimeout(() => {
       syncRef.current?.sendNetWorth(netWorthRef.current);
-    }, 250);
+    }, 200);
     return () => clearTimeout(t);
   }, [year, screen, mode]);
 
@@ -345,7 +344,7 @@ export default function App() {
             GLITCH_STAX
           </h1>
           <p className="text-xs sm:text-sm font-bold opacity-80 mb-6">
-            You've got <strong>20 Cyber-Years</strong> to grow your wealth.<br />
+            <strong>20 Cyber-Years</strong> in <strong>80 Seconds</strong>.<br />
             Unlock Vaults, Bonds, Index Funds, Stocks, Dark-Gold & Real Estate.
           </p>
 
@@ -368,7 +367,7 @@ export default function App() {
               <Users className="w-5 h-5" /> PLAY IN GROUP
             </button>
             <button
-              onClick={() => startGame("SOLO", Date.now())}
+              onClick={() => startGame("SOLO", Date.now(), secPerYear)}
               className="neo-btn bg-acid text-black border-4 border-black py-4 font-display text-lg font-extrabold flex items-center justify-center gap-2"
               style={{ boxShadow: "6px 6px 0px #000" }}
             >
@@ -387,11 +386,11 @@ export default function App() {
         <div className={`max-w-lg w-full p-5 sm:p-6 ${boxClass}`}>
           <div className="flex justify-between items-center mb-1">
             <h2 className="font-display text-2xl sm:text-3xl font-extrabold">PLAY_IN_GROUP</h2>
-            <span className={`text-[10px] font-extrabold px-2 py-0.5 ${roomCode ? (syncLive ? "bg-cyber text-black" : "bg-acid text-black animate-pulse") : "bg-white/15"}`}>
-              {roomCode ? (syncLive ? `● LIVE • ${VERSION}` : "SYNCING...") : VERSION}
+            <span className={`text-[10px] font-extrabold px-2 py-0.5 ${roomCode ? (liveCount > 0 ? "bg-cyber text-black" : "bg-acid text-black animate-pulse") : "bg-white/15"}`}>
+              {roomCode ? (liveCount > 0 ? `● LIVE (${liveCount}/3) • ${VERSION}` : `CONNECTING...`) : VERSION}
             </span>
           </div>
-          <p className="text-xs opacity-75 mb-5">Anyone in the world can join instantly with the Room ID or 1-click link.</p>
+          <p className="text-xs opacity-75 mb-5">Instant global multiplayer across any phone or laptop.</p>
 
           {!roomCode ? (
             <div className="space-y-4">
@@ -410,7 +409,7 @@ export default function App() {
                   value={joinCode}
                   onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
                   onKeyDown={(e) => e.key === "Enter" && joinRoomByCode(joinCode)}
-                  placeholder="ENTER 4-CHAR ID (E.G. WBJB)"
+                  placeholder="ENTER 4-CHAR ID (E.G. XKDQ)"
                   maxLength={6}
                   className="w-full min-w-0 flex-1 bg-black text-white border-2 border-white px-3 py-2.5 font-mono font-extrabold uppercase"
                 />
@@ -472,7 +471,17 @@ export default function App() {
               </div>
 
               <div className="border-2 border-current p-3">
-                <div className="text-xs font-extrabold mb-2">PLAYERS IN ROOM ({leaderboard.length}):</div>
+                <div className="flex justify-between items-center text-xs font-extrabold mb-2">
+                  <span>PLAYERS IN LOBBY ({leaderboard.length}):</span>
+                  {isHost && (
+                    <button
+                      onClick={() => setSecPerYear((s) => (s === 4 ? 6 : 4))}
+                      className="bg-acid text-black px-2 py-0.5 text-[10px] font-extrabold flex items-center gap-1"
+                    >
+                      <Zap className="w-3 h-3" /> {secPerYear === 4 ? "FAST (4s/YR)" : "CLASSIC (6s/YR)"}
+                    </button>
+                  )}
+                </div>
                 <div className="space-y-1">
                   {leaderboard.map((p, i) => (
                     <div key={p.id || i} className="flex justify-between text-xs font-bold">
@@ -487,8 +496,8 @@ export default function App() {
                 <button
                   onClick={() => {
                     const seed = Date.now();
-                    syncRef.current.startMatch(seed);
-                    startGame("GROUP", seed);
+                    syncRef.current.startMatch(seed, secPerYear);
+                    startGame("GROUP", seed, secPerYear);
                   }}
                   className="neo-btn w-full bg-cyber text-black border-4 border-black py-3 font-display text-lg font-extrabold"
                   style={{ boxShadow: "5px 5px 0px #000" }}
@@ -505,7 +514,7 @@ export default function App() {
 
           <button
             onClick={() => {
-              syncRef.current?.destroy();
+              syncRef.current?.destroy(true);
               setRoomCode("");
               window.history.replaceState({}, "", "/");
               setScreen("BOOT");
