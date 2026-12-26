@@ -2,11 +2,12 @@ import React, { useEffect, useRef, useState, useCallback } from "react";
 import {
   Volume2, VolumeX, Sun, Moon, Play, Users, Landmark, Lock,
   TrendingUp, Cpu, Coins, Building2, Trophy, Award, PieChart,
-  Copy, Check, AlertTriangle, Sparkles, Link2, Share2
+  Check, AlertTriangle, Sparkles, Link2, Share2
 } from "lucide-react";
 import { audioEngine } from "./engine/audioEngine";
 import { GroupSync } from "./engine/groupSync";
 
+const VERSION = "v4.0";
 const INITIAL_CASH = 4000;
 const TOTAL_YEARS = 20;
 const SECONDS_PER_YEAR = 7;
@@ -21,6 +22,12 @@ function seededRand(seed) {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+function safeAudio(fn) {
+  try {
+    fn();
+  } catch {}
 }
 
 const LIFE_EVENTS = [
@@ -52,7 +59,9 @@ export default function App() {
   const [roomCode, setRoomCode] = useState("");
   const [joinCode, setJoinCode] = useState("");
   const [isHost, setIsHost] = useState(false);
+  const [syncLive, setSyncLive] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [nameSaved, setNameSaved] = useState(false);
   const [leaderboard, setLeaderboard] = useState([]);
 
   const [year, setYear] = useState(1);
@@ -73,12 +82,15 @@ export default function App() {
 
   const syncRef = useRef(null);
   const randRef = useRef(seededRand(Date.now()));
+  const processedYearRef = useRef(1);
   const playerNameRef = useRef(playerName);
   playerNameRef.current = playerName;
 
   const cdTotal = cds.reduce((s, c) => s + c.amount, 0);
   const realEstateVal = properties * 8000;
   const netWorth = cash + vault + cdTotal + indexVal + stockVal + cryptoVal + realEstateVal;
+  const netWorthRef = useRef(netWorth);
+  netWorthRef.current = netWorth;
 
   const inviteUrl = roomCode ? `${window.location.origin}/?room=${roomCode}` : "";
 
@@ -97,8 +109,9 @@ export default function App() {
   }, [netWorth, properties, vault, cdTotal, indexVal, stockVal, cryptoVal, realEstateVal, screen, unlockAchievement]);
 
   const startGame = useCallback((gameMode = "SOLO", seed = Date.now()) => {
-    try { audioEngine.init(); } catch {}
+    safeAudio(() => audioEngine.init());
     randRef.current = seededRand(seed);
+    processedYearRef.current = 1;
     setMode(gameMode);
     setYear(1);
     setYearProgress(0);
@@ -127,25 +140,28 @@ export default function App() {
 
   const initSync = useCallback(() => {
     if (syncRef.current) syncRef.current.destroy();
+    setSyncLive(false);
     syncRef.current = new GroupSync((ev) => {
+      if (ev.type === "STATUS") setSyncLive(Boolean(ev.ok));
       if (ev.type === "PLAYERS") setLeaderboard(ev.players);
       if (ev.type === "START") startGame("GROUP", ev.seed);
     });
   }, [startGame]);
 
   const joinRoomByCode = useCallback((rawCode) => {
-    const clean = rawCode.trim().toUpperCase();
-    if (!clean) return;
+    const clean = rawCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (clean.length < 3) return;
     initSync();
     setIsHost(false);
     setScreen("GROUP_LOBBY");
     syncRef.current.joinRoom(clean, playerNameRef.current, (code, players) => {
       setRoomCode(code);
       setLeaderboard(players);
+      window.history.replaceState({}, "", `/?room=${code}`);
     });
   }, [initSync]);
 
-  // 1-CLICK AUTO-JOIN FROM INVITE URL (?room=XXXX)
+  // 1-Click Auto-Join from URL (?room=XXXX)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const urlRoom = params.get("room");
@@ -165,7 +181,7 @@ export default function App() {
     });
   };
 
-  // 20-Year Core Loop (Deterministic Seeded Returns for Fair Group Play)
+  // 1. Clean 100ms Year Progress Ticker (only advances `year`)
   useEffect(() => {
     if (screen !== "PLAYING") return;
     let ticks = 0;
@@ -174,102 +190,107 @@ export default function App() {
     const timer = setInterval(() => {
       ticks += 1;
       setYearProgress((ticks / ticksPerYear) * 100);
-
       if (ticks >= ticksPerYear) {
         ticks = 0;
-        setYear((prevYear) => {
-          if (prevYear >= TOTAL_YEARS) {
-            clearInterval(timer);
-            setScreen("RESULT");
-            return TOTAL_YEARS;
-          }
-          const nextYear = prevYear + 1;
-          const r = randRef.current;
-
-          const idxRet = 0.08 + (r() - 0.35) * 0.24;
-          const stkRet = (r() - 0.42) * 0.65;
-          const cryRet = (r() - 0.44) * 0.95;
-          setMarketReturns({ INDEX: idxRet * 100, STOCKS: stkRet * 100, CRYPTO: cryRet * 100 });
-
-          setVault((v) => v * 1.03);
-          setIndexVal((v) => Math.max(0, v * (1 + idxRet)));
-          setStockVal((v) => Math.max(0, v * (1 + stkRet)));
-          setCryptoVal((v) => Math.max(0, v * (1 + cryRet)));
-
-          setCds((list) => {
-            let maturedCash = 0;
-            const remaining = [];
-            list.forEach((cd) => {
-              const grown = cd.amount * 1.07;
-              if (nextYear >= cd.unlockYear) maturedCash += grown;
-              else remaining.push({ ...cd, amount: grown });
-            });
-            if (maturedCash > 0) setCash((c) => c + maturedCash);
-            return remaining;
-          });
-
-          setProperties((pCount) => {
-            const rent = pCount * 1200;
-            setCash((c) => c + YEARLY_PAYCHECK + rent);
-            return pCount;
-          });
-
-          const unlocked = UNLOCK_SCHEDULE.find((u) => u.year === nextYear);
-          if (unlocked) {
-            audioEngine.playProfit();
-            setBanner(`YEAR ${nextYear} UNLOCKED: ${unlocked.name} (${unlocked.sub})!`);
-          } else {
-            audioEngine.playClick();
-            setBanner(`YEAR ${nextYear} PAYDAY: +₵${YEARLY_PAYCHECK.toLocaleString()} ADDED`);
-          }
-
-          if (nextYear % 3 === 0) {
-            const ev = LIFE_EVENTS[Math.floor(r() * LIFE_EVENTS.length)];
-            setLifeEvent(ev);
-            setCash((c) => Math.max(0, c + ev.delta));
-            if (ev.delta < 0) audioEngine.playLoss();
-            else audioEngine.playProfit();
-            setTimeout(() => setLifeEvent(null), 3500);
-          }
-
-          if (mode === "SOLO") {
-            setLeaderboard((lb) =>
-              lb.map((p) => {
-                if (p.id === "YOU") return p;
-                if (p.id === "BOT_1") return { ...p, netWorth: p.netWorth * (1 + idxRet) + YEARLY_PAYCHECK };
-                if (p.id === "BOT_2") return { ...p, netWorth: Math.max(1000, p.netWorth * (1 + stkRet * 0.7) + YEARLY_PAYCHECK) };
-                return { ...p, netWorth: p.netWorth * 1.03 + YEARLY_PAYCHECK };
-              })
-            );
-          }
-
-          return nextYear;
-        });
+        setYear((y) => y + 1);
       }
     }, 100);
 
     return () => clearInterval(timer);
-  }, [screen, mode]);
+  }, [screen]);
 
-  // Sync Net Worth once per Cyber-Year (Zero rate-limit issues)
+  // 2. Clean Yearly Compounding & Events Effect (runs strictly once per year)
+  useEffect(() => {
+    if (screen !== "PLAYING") return;
+    if (year <= processedYearRef.current) return;
+    processedYearRef.current = year;
+
+    if (year > TOTAL_YEARS) {
+      setScreen("RESULT");
+      return;
+    }
+
+    const r = randRef.current;
+    const idxRet = 0.08 + (r() - 0.35) * 0.24;
+    const stkRet = (r() - 0.42) * 0.65;
+    const cryRet = (r() - 0.44) * 0.95;
+    setMarketReturns({ INDEX: idxRet * 100, STOCKS: stkRet * 100, CRYPTO: cryRet * 100 });
+
+    setVault((v) => v * 1.03);
+    setIndexVal((v) => Math.max(0, v * (1 + idxRet)));
+    setStockVal((v) => Math.max(0, v * (1 + stkRet)));
+    setCryptoVal((v) => Math.max(0, v * (1 + cryRet)));
+
+    let cashDelta = YEARLY_PAYCHECK + properties * 1200;
+
+    setCds((list) => {
+      let matured = 0;
+      const remaining = [];
+      list.forEach((cd) => {
+        const grown = cd.amount * 1.07;
+        if (year >= cd.unlockYear) matured += grown;
+        else remaining.push({ ...cd, amount: grown });
+      });
+      if (matured > 0) setCash((c) => c + matured);
+      return remaining;
+    });
+
+    if (year % 3 === 0) {
+      const ev = LIFE_EVENTS[Math.floor(r() * LIFE_EVENTS.length)];
+      setLifeEvent(ev);
+      cashDelta += ev.delta;
+      safeAudio(() => (ev.delta < 0 ? audioEngine.playLoss() : audioEngine.playProfit()));
+      setTimeout(() => setLifeEvent(null), 3500);
+    }
+
+    setCash((c) => Math.max(0, c + cashDelta));
+
+    const unlocked = UNLOCK_SCHEDULE.find((u) => u.year === year);
+    if (unlocked) {
+      safeAudio(() => audioEngine.playProfit());
+      setBanner(`YEAR ${year} UNLOCKED: ${unlocked.name} (${unlocked.sub})!`);
+    } else {
+      safeAudio(() => audioEngine.playClick());
+      setBanner(`YEAR ${year} PAYDAY: +₵${YEARLY_PAYCHECK.toLocaleString()}${properties > 0 ? ` + ₵${(properties * 1200).toLocaleString()} RENT` : ""}`);
+    }
+
+    if (mode === "SOLO") {
+      setLeaderboard((lb) =>
+        lb.map((p) => {
+          if (p.id === "YOU") return p;
+          if (p.id === "BOT_1") return { ...p, netWorth: p.netWorth * (1 + idxRet) + YEARLY_PAYCHECK };
+          if (p.id === "BOT_2") return { ...p, netWorth: Math.max(1000, p.netWorth * (1 + stkRet * 0.7) + YEARLY_PAYCHECK) };
+          return { ...p, netWorth: p.netWorth * 1.03 + YEARLY_PAYCHECK };
+        })
+      );
+    }
+  }, [year, screen, mode, properties]);
+
+  // 3. Sync Net Worth to Leaderboard / Group after each year settles
   useEffect(() => {
     if (screen !== "PLAYING" && screen !== "RESULT") return;
     if (mode === "SOLO") {
       setLeaderboard((lb) => lb.map((p) => (p.id === "YOU" ? { ...p, netWorth } : p)));
-    } else if (syncRef.current) {
-      syncRef.current.sendNetWorth(netWorth);
     }
+  }, [netWorth, screen, mode]);
+
+  useEffect(() => {
+    if (mode !== "GROUP" || (screen !== "PLAYING" && screen !== "RESULT")) return;
+    const t = setTimeout(() => {
+      syncRef.current?.sendNetWorth(netWorthRef.current);
+    }, 250);
+    return () => clearTimeout(t);
   }, [year, screen, mode]);
 
   const moveCash = (setter, delta) => {
     if (delta > 0) {
       const amt = Math.min(cash, delta);
       if (amt <= 0) return;
-      audioEngine.playClick();
+      safeAudio(() => audioEngine.playClick());
       setCash((c) => c - amt);
       setter((v) => v + amt);
     } else {
-      audioEngine.playClick();
+      safeAudio(() => audioEngine.playClick());
       setter((v) => {
         const amt = Math.min(v, Math.abs(delta));
         setCash((c) => c + amt);
@@ -281,21 +302,21 @@ export default function App() {
   const buyCD = (amount) => {
     const amt = Math.min(cash, amount);
     if (amt < 500) return;
-    audioEngine.playClick();
+    safeAudio(() => audioEngine.playClick());
     setCash((c) => c - amt);
     setCds((prev) => [...prev, { amount: amt, unlockYear: year + 3 }]);
   };
 
   const buyProperty = () => {
     if (cash < 8000) return;
-    audioEngine.playProfit();
+    safeAudio(() => audioEngine.playProfit());
     setCash((c) => c - 8000);
     setProperties((p) => p + 1);
   };
 
   const sellProperty = () => {
     if (properties <= 0) return;
-    audioEngine.playClick();
+    safeAudio(() => audioEngine.playClick());
     setProperties((p) => p - 1);
     setCash((c) => c + 7200);
   };
@@ -303,15 +324,18 @@ export default function App() {
   const sortedLB = [...leaderboard].sort((a, b) => b.netWorth - a.netWorth);
   const boxClass = isDark ? "neo-dark bg-surface text-white" : "neo-light bg-white text-black";
   const pageBg = isDark ? "bg-obsidian text-white" : "bg-concrete text-black";
+  const displayYear = Math.min(year, TOTAL_YEARS);
 
   // 1. BOOT SCREEN
   if (screen === "BOOT") {
     return (
-      <div className={`min-h-screen w-screen flex items-center justify-center p-4 relative overflow-y-auto ${pageBg}`}>
+      <div className={`min-h-screen w-screen flex items-center justify-center p-4 relative ${pageBg}`}>
         <div className="crt-scanlines fixed inset-0 z-50" />
         <div className={`max-w-xl w-full p-6 sm:p-8 text-center ${boxClass}`}>
           <div className="flex justify-between items-center mb-6">
-            <span className="bg-acid text-black px-2 py-1 text-[11px] font-extrabold">20-YEAR CYBER WEALTH SIM</span>
+            <span className="bg-acid text-black px-2 py-1 text-[11px] font-extrabold">
+              20-YEAR CYBER WEALTH SIM • {VERSION}
+            </span>
             <button onClick={() => setIsDark(!isDark)} className="neo-btn border-2 border-current px-2 py-1 text-xs font-bold flex items-center gap-1">
               {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />} [THEME]
             </button>
@@ -356,20 +380,18 @@ export default function App() {
     );
   }
 
-  // 2. GROUP LOBBY (1-Click Join Link + Mobile Responsive)
+  // 2. GROUP LOBBY
   if (screen === "GROUP_LOBBY") {
     return (
-      <div className={`min-h-screen w-screen flex items-center justify-center p-4 overflow-y-auto ${pageBg}`}>
+      <div className={`min-h-screen w-screen flex items-center justify-center p-4 ${pageBg}`}>
         <div className={`max-w-lg w-full p-5 sm:p-6 ${boxClass}`}>
           <div className="flex justify-between items-center mb-1">
             <h2 className="font-display text-2xl sm:text-3xl font-extrabold">PLAY_IN_GROUP</h2>
-            {roomCode && (
-              <span className="bg-cyber text-black text-[10px] font-extrabold px-2 py-0.5 animate-pulse">
-                ● LIVE
-              </span>
-            )}
+            <span className={`text-[10px] font-extrabold px-2 py-0.5 ${roomCode ? (syncLive ? "bg-cyber text-black" : "bg-acid text-black animate-pulse") : "bg-white/15"}`}>
+              {roomCode ? (syncLive ? `● LIVE • ${VERSION}` : "SYNCING...") : VERSION}
+            </span>
           </div>
-          <p className="text-xs opacity-75 mb-5">Anyone in the world can join with the Room ID or 1-click link.</p>
+          <p className="text-xs opacity-75 mb-5">Anyone in the world can join instantly with the Room ID or 1-click link.</p>
 
           {!roomCode ? (
             <div className="space-y-4">
@@ -387,6 +409,7 @@ export default function App() {
                 <input
                   value={joinCode}
                   onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+                  onKeyDown={(e) => e.key === "Enter" && joinRoomByCode(joinCode)}
                   placeholder="ENTER 4-CHAR ID (E.G. WBJB)"
                   maxLength={6}
                   className="w-full min-w-0 flex-1 bg-black text-white border-2 border-white px-3 py-2.5 font-mono font-extrabold uppercase"
@@ -401,9 +424,8 @@ export default function App() {
             </div>
           ) : (
             <div className="space-y-4">
-              {/* Room Code + 1-Click Share */}
               <div className="p-4 border-2 border-acid bg-black text-center">
-                <div className="text-[11px] text-white/70">ROOM ID:</div>
+                <div className="text-[11px] text-white/70">GLOBAL ROOM ID:</div>
                 <div className="font-display text-5xl font-extrabold text-acid tracking-widest my-1">
                   {roomCode}
                 </div>
@@ -430,7 +452,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Editable Callsign for 1-Click Link Joiners */}
               <div className="flex gap-2">
                 <input
                   value={playerName}
@@ -439,21 +460,24 @@ export default function App() {
                   className="min-w-0 flex-1 bg-black text-acid border-2 border-current px-2.5 py-1.5 text-xs font-mono font-extrabold uppercase"
                 />
                 <button
-                  onClick={() => syncRef.current?.updateName(playerName)}
+                  onClick={() => {
+                    syncRef.current?.updateName(playerName);
+                    setNameSaved(true);
+                    setTimeout(() => setNameSaved(false), 1200);
+                  }}
                   className="shrink-0 border-2 border-current px-3 py-1.5 text-xs font-extrabold hover:bg-acid hover:text-black"
                 >
-                  SET NAME
+                  {nameSaved ? "SAVED!" : "SET NAME"}
                 </button>
               </div>
 
-              {/* Live Lobby Roster */}
               <div className="border-2 border-current p-3">
                 <div className="text-xs font-extrabold mb-2">PLAYERS IN ROOM ({leaderboard.length}):</div>
                 <div className="space-y-1">
                   {leaderboard.map((p, i) => (
                     <div key={p.id || i} className="flex justify-between text-xs font-bold">
                       <span>&gt; {p.name} {p.isHost ? "(HOST)" : ""}</span>
-                      <span className="text-cyber">CONNECTED</span>
+                      <span className="text-cyber">READY</span>
                     </div>
                   ))}
                 </div>
@@ -468,13 +492,8 @@ export default function App() {
                 className="neo-btn w-full bg-cyber text-black border-4 border-black py-3 font-display text-lg font-extrabold"
                 style={{ boxShadow: "5px 5px 0px #000" }}
               >
-                {isHost ? "START 20-YEAR MATCH FOR ALL →" : "START MATCH NOW →"}
+                {isHost ? "START 20-YEAR MATCH FOR ALL →" : "START MATCH FOR ALL →"}
               </button>
-              {!isHost && (
-                <div className="text-[11px] text-center opacity-75">
-                  Waiting for Host to press Start (or tap Start above to launch everyone).
-                </div>
-              )}
             </div>
           )}
 
@@ -494,9 +513,9 @@ export default function App() {
     );
   }
 
-  // 3. MAIN BUILD-YOUR-STAX CYBERPUNK WORKSPACE (Responsive Mobile + Desktop)
-  const unlockedAssets = UNLOCK_SCHEDULE.filter((u) => year >= u.year);
-  const nextUnlock = UNLOCK_SCHEDULE.find((u) => u.year > year);
+  // 3. MAIN GAMEPLAY WORKSPACE
+  const unlockedAssets = UNLOCK_SCHEDULE.filter((u) => displayYear >= u.year);
+  const nextUnlock = UNLOCK_SCHEDULE.find((u) => u.year > displayYear);
 
   return (
     <div className={`min-h-screen lg:h-screen w-screen flex flex-col lg:flex-row lg:overflow-hidden relative ${pageBg}`}>
@@ -515,16 +534,16 @@ export default function App() {
         </div>
       )}
 
-      {/* SIDEBAR / MOBILE TOP HUD */}
+      {/* SIDEBAR / MOBILE HUD */}
       <aside className={`w-full lg:w-72 border-b-4 lg:border-b-0 lg:border-r-4 border-current flex flex-col p-3 sm:p-4 gap-3 shrink-0 ${isDark ? "bg-surface" : "bg-white"}`}>
         <div>
           <div className="flex justify-between items-center mb-1.5">
             <span className="font-display text-lg sm:text-xl font-extrabold">
-              YEAR {year} <span className="text-xs opacity-60">OF {TOTAL_YEARS}</span>
+              YEAR {displayYear} <span className="text-xs opacity-60">OF {TOTAL_YEARS}</span>
             </span>
             <div className="flex gap-1 items-center">
               {roomCode && <span className="text-[10px] bg-cyanx text-black px-1.5 py-0.5 font-extrabold">#{roomCode}</span>}
-              <button onClick={() => { setMuted(!muted); audioEngine.setMuted(!muted); }} className="border border-current p-1">
+              <button onClick={() => { setMuted(!muted); safeAudio(() => audioEngine.setMuted(!muted)); }} className="border border-current p-1">
                 {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
               </button>
               <button onClick={() => setIsDark(!isDark)} className="border border-current px-1.5 text-[10px] font-bold">
@@ -539,7 +558,7 @@ export default function App() {
             {Array.from({ length: TOTAL_YEARS }).map((_, idx) => (
               <div
                 key={idx}
-                className={`h-full ${idx + 1 < year ? "bg-cyber" : idx + 1 === year ? "bg-acid animate-pulse" : "bg-white/10"}`}
+                className={`h-full ${idx + 1 < displayYear ? "bg-cyber" : idx + 1 === displayYear ? "bg-acid animate-pulse" : "bg-white/10"}`}
               />
             ))}
           </div>
@@ -632,7 +651,7 @@ export default function App() {
 
         <div className="flex-1 p-4 sm:p-5 overflow-y-auto">
           <div className={`grid gap-4 sm:gap-5 ${unlockedAssets.length === 1 ? "max-w-lg mx-auto mt-4 sm:mt-10 grid-cols-1" : "grid-cols-1 md:grid-cols-2 xl:grid-cols-3"}`}>
-            {/* 1. CYBER-VAULT (Year 1) */}
+            {/* 1. CYBER-VAULT */}
             <div className={`p-4 sm:p-5 flex flex-col justify-between ${boxClass}`}>
               <div>
                 <div className="flex justify-between items-center mb-1">
@@ -654,7 +673,7 @@ export default function App() {
             </div>
 
             {/* 2. LOCK-BONDS (Year 3) */}
-            {year >= 3 && (
+            {displayYear >= 3 && (
               <div className={`p-4 sm:p-5 flex flex-col justify-between ${boxClass}`}>
                 <div>
                   <div className="flex justify-between items-center mb-1">
@@ -675,7 +694,7 @@ export default function App() {
             )}
 
             {/* 3. MEGA-INDEX 500 (Year 5) */}
-            {year >= 5 && (
+            {displayYear >= 5 && (
               <div className={`p-4 sm:p-5 flex flex-col justify-between ${boxClass}`}>
                 <div>
                   <div className="flex justify-between items-center mb-1">
@@ -698,7 +717,7 @@ export default function App() {
             )}
 
             {/* 4. CORP STOCKS (Year 8) */}
-            {year >= 8 && (
+            {displayYear >= 8 && (
               <div className={`p-4 sm:p-5 flex flex-col justify-between ${boxClass}`}>
                 <div>
                   <div className="flex justify-between items-center mb-1">
@@ -721,7 +740,7 @@ export default function App() {
             )}
 
             {/* 5. DARK-GOLD (Year 11) */}
-            {year >= 11 && (
+            {displayYear >= 11 && (
               <div className={`p-4 sm:p-5 flex flex-col justify-between ${boxClass}`}>
                 <div>
                   <div className="flex justify-between items-center mb-1">
@@ -744,7 +763,7 @@ export default function App() {
             )}
 
             {/* 6. REAL ESTATE (Year 14) */}
-            {year >= 14 && (
+            {displayYear >= 14 && (
               <div className={`p-4 sm:p-5 flex flex-col justify-between ${boxClass}`}>
                 <div>
                   <div className="flex justify-between items-center mb-1">
